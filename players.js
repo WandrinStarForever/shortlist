@@ -114,6 +114,7 @@ function loadFacebook() {
 export function mountPlayer(container, clip, opts = {}) {
   container.innerHTML = '';
   container.classList.toggle('landscape', clip.platform === 'youtube' && !isVertical(clip));
+  if (clip.storage_path && opts.resolveFile) return filePlayer(container, clip, opts);
   switch (clip.platform) {
     case 'youtube': return youtubePlayer(container, clip, opts);
     case 'facebook': return facebookPlayer(container, clip, opts);
@@ -227,6 +228,42 @@ function facebookPlayer(container, clip, opts) {
     FB.XFBML.parse(container);
   });
   return api;
+}
+
+// A video file the user brought in (screen recording or saved video).
+// Plays inline, loops exactly between start and end.
+function filePlayer(container, clip, opts) {
+  const v = document.createElement('video');
+  v.playsInline = true; v.preload = 'auto'; v.controls = true;
+  v.muted = !!opts.muted;
+  v.setAttribute('playsinline', '');
+  v.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000';
+  container.appendChild(v);
+  const start = opts.start ?? 0, end = opts.end ?? null;
+  let destroyed = false;
+  const onTime = () => {
+    if (end != null && v.currentTime >= end) {
+      if (opts.loop) v.currentTime = start; else v.pause();
+    }
+  };
+  v.addEventListener('timeupdate', onTime);
+  // timeupdate fires ~4x/s; check more often for tight loops
+  const timer = setInterval(onTime, 100);
+  v.addEventListener('ended', () => { if (opts.loop) { v.currentTime = start; v.play().catch(() => {}); } });
+  v.addEventListener('loadedmetadata', () => {
+    if (start) v.currentTime = start;
+    if (opts.autoplay) v.play().catch(() => { v.muted = true; v.play().catch(() => {}); });
+  });
+  opts.resolveFile(clip.storage_path).then(url => { if (!destroyed && url) v.src = url; });
+  return {
+    canSeek: true,
+    getTime: () => v.currentTime,
+    seekTo: s => { v.currentTime = s; },
+    play: () => v.play().catch(() => {}),
+    pause: () => v.pause(),
+    setMuted: m => { v.muted = m; },
+    destroy: () => { destroyed = true; clearInterval(timer); v.pause(); v.removeAttribute('src'); v.load(); },
+  };
 }
 
 function iframePlayer(container, src, clip) {

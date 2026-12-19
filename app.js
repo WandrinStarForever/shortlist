@@ -1,6 +1,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
-import { findUrl, parseLink, parseTime, fmtTime, mountPlayer } from './players.js';
+import { findUrl, parseLink, parseTime, fmtTime, mountPlayer as mountRaw } from './players.js';
+import { prepareVideo, makeThumbnail, takeShared } from './media.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
@@ -18,6 +19,37 @@ const S = {
   player: null,
   play: null,
 };
+
+// ---------- video files ----------
+const signed = new Map();
+async function resolveFile(path) {
+  const hit = signed.get(path);
+  if (hit && hit.exp > Date.now()) return hit.url;
+  const { data, error } = await sb.storage.from('videos').createSignedUrl(path, 6 * 3600);
+  if (error) { toast('Couldn\u2019t load the video file'); return null; }
+  signed.set(path, { url: data.signedUrl, exp: Date.now() + 5.5 * 3600 * 1000 });
+  return data.signedUrl;
+}
+const mountPlayer = (el, clip, opts = {}) => mountRaw(el, clip, { ...opts, resolveFile });
+
+// Compress if needed, upload to private storage, and make a thumbnail.
+async function uploadVideoFile(file, status = () => {}) {
+  status('Preparing video\u2026');
+  const ready = await prepareVideo(file, p => status(`Shrinking video\u2026 ${Math.round(p * 100)}%`));
+  status('Uploading\u2026');
+  const ext = (ready.name.match(/\.(\w+)$/) || [, 'mp4'])[1].toLowerCase();
+  const path = `${crypto.randomUUID()}.${ext}`;
+  const { error } = await sb.storage.from('videos').upload(path, ready, { contentType: ready.type || 'video/mp4' });
+  if (error) throw new Error(error.message);
+  let thumb = null;
+  try {
+    const t = await makeThumbnail(ready);
+    const tp = `${crypto.randomUUID()}.jpg`;
+    const up = await sb.storage.from('thumbs').upload(tp, t.blob, { contentType: 'image/jpeg' });
+    if (!up.error) thumb = sb.storage.from('thumbs').getPublicUrl(tp).data.publicUrl;
+  } catch {}
+  return { path, thumb };
+}
 
 // ---------- helpers ----------
 const $ = s => document.querySelector(s);
@@ -499,11 +531,16 @@ function openAddSheet(prefill = {}) {
   let title = prefill.title || '';
   if (!title && prefill.text) title = cleanTitle(prefill.text.replace(url, ''), '');
   const cat0 = prefill.category || 'Workout';
+  let file = prefill.file || null;
   openSheet(`<h3>Save a video</h3>
     <form class="stack" id="add-form">
       <label class="field">Link<input class="input" name="url" type="url" inputmode="url" value="${esc(url)}"
-        placeholder="Paste a Facebook, YouTube, Instagram or TikTok link" required ${url ? '' : 'autofocus'}></label>
+        placeholder="Paste a Facebook, YouTube, Instagram or TikTok link" ${url || file ? '' : 'autofocus'}></label>
       <div class="row" id="add-preview" style="gap:12px"></div>
+      <div class="file-row">
+        <label class="btn secondary" style="flex:none">\u{1F3AC} Video file<input type="file" name="file" accept="video/*" hidden></label>
+        <span class="small muted" id="file-label">${file ? esc(file.name || 'Shared video') : 'For reels that won\u2019t play here: add a screen recording'}</span>
+      </div>
       <label class="field">Name<input class="input" name="title" value="${esc(title)}" placeholder="Looking up the video\u2026"></label>
       <div class="fields-2">
         <label class="field">Category<select class="input" name="category">${catOptions(cat0)}</select></label>
@@ -549,12 +586,20 @@ function openAddSheet(prefill = {}) {
     form.url.oninput = () => { clearTimeout(update._t); update._t = setTimeout(update, 350); };
     form.category.onchange = () => { form.folder.innerHTML = folderOptions(form.category.value, null); update(); };
     wireFolderSelect(form);
+    const fileLabel = sh.querySelector('#file-label');
+    const showFile = () => {
+      fileLabel.textContent = file ? `${file.name || 'Shared video'} \u00b7 ${(file.size / 1048576).toFixed(1)} MB` : fileLabel.textContent;
+      if (file && !titleEdited && !form.title.value) form.title.placeholder = 'e.g. Banded side twist';
+    };
+    form.file.onchange = () => { if (form.file.files[0]) { file = form.file.files[0]; showFile(); } };
+    showFile();
     update();
     form.onsubmit = async e => {
       e.preventDefault();
       const raw = findUrl(form.url.value) || form.url.value.trim();
-      let p = parseLink(raw);
-      if (!p) return toast('That doesn\u2019t look like a link');
+      let p = raw ? parseLink(raw) : null;
+      if (!p && !file) return toast('Paste a link or choose a video file');
+      if (!p) p = { platform: 'file', videoId: null, url: null };
       // A share link may resolve to a proper video link with an id we can play.
       if (info && info.finalUrl && !p.videoId) {
         const better = parseLink(info.finalUrl);
@@ -562,10 +607,16 @@ function openAddSheet(prefill = {}) {
       }
       const btn = form.querySelector('[type=submit]'); btn.disabled = true;
       try {
+        let up = null;
+        if (file) {
+          try { up = await uploadVideoFile(file, msg => (btn.textContent = msg)); }
+          catch (err) { toast(err.message); btn.disabled = false; btn.textContent = 'Save'; return; }
+        }
         const clip = await q(sb.from('clips').insert({
           url: p.url, platform: p.platform, video_id: p.videoId,
+          storage_path: up ? up.path : null,
           title: form.title.value.trim() || null,
-          thumbnail_url: (info && info.image) || p.thumbnail || null,
+          thumbnail_url: (info && info.image) || p.thumbnail || (up && up.thumb) || null,
           category: form.category.value,
           folder_id: form.folder.value && form.folder.value !== '__new' ? form.folder.value : null,
         }).select().single());
@@ -581,7 +632,7 @@ function openAddSheet(prefill = {}) {
         closeSheet();
         toast('Saved');
         location.hash = `#clip/${clip.id}`;
-      } catch { btn.disabled = false; }
+      } catch { btn.disabled = false; btn.textContent = 'Save'; }
     };
   });
 }
@@ -591,14 +642,19 @@ function renderClip(id) {
   const clip = byId(S.clips, id);
   if (!clip) { location.hash = '#library'; return; }
   setTitle(clip.title || 'Video', `
-    <a class="icon-btn" href="${esc(clip.url)}" target="_blank" rel="noopener" aria-label="Open original">${ICON.link}</a>
+    ${clip.url ? `<a class="icon-btn" href="${esc(clip.url)}" target="_blank" rel="noopener" aria-label="Open original">${ICON.link}</a>` : ''}
     <button class="icon-btn" id="clip-edit" aria-label="Edit">${ICON.edit}</button>`);
   const exs = S.exercises.filter(e => e.clip_id === id);
   view.innerHTML = `
     <div class="player ${clip.platform === 'youtube' && !/\/shorts\//.test(clip.url) ? 'landscape' : ''}" id="player"></div>
     <div class="row spread" style="margin-top:10px">
-      <span class="muted small">${esc(clip.category)} · ${esc(clip.platform)}</span>
+      <span class="muted small">${esc(clip.category)} · ${clip.storage_path ? 'your video file' : esc(clip.platform)}</span>
       <span class="muted small" id="now"></span>
+    </div>
+    <div class="file-row" style="margin-top:8px">
+      <label class="btn ${clip.storage_path || clip.platform === 'youtube' ? 'ghost' : 'secondary'}" style="flex:none">
+        ${clip.storage_path ? 'Replace video file' : '\u{1F3AC} Use my own video file'}<input type="file" id="attach" accept="video/*" hidden></label>
+      <span class="small muted" id="attach-status">${clip.storage_path || clip.platform === 'youtube' ? '' : 'If the reel won\u2019t play here, add a screen recording of it.'}</span>
     </div>
     ${clip.category === 'Workout' || exs.length ? `
       <h2>Exercises from this video</h2>
@@ -628,6 +684,21 @@ function renderClip(id) {
   }, 400);
 
   $('#clip-edit').onclick = () => editClipSheet(clip);
+  $('#attach').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    const st = $('#attach-status');
+    try {
+      stopPlayer();
+      const up = await uploadVideoFile(f, msg => (st.textContent = msg));
+      const old = clip.storage_path;
+      const patch = { storage_path: up.path };
+      if (!clip.thumbnail_url && up.thumb) patch.thumbnail_url = up.thumb;
+      await q(sb.from('clips').update(patch).eq('id', clip.id));
+      Object.assign(clip, patch);
+      if (old) sb.storage.from('videos').remove([old]);
+      toast('Video file added'); route();
+    } catch (err) { st.textContent = err.message; toast(err.message); }
+  };
   const notes = $('#notes');
   notes.onchange = async () => {
     clip.notes = notes.value;
@@ -673,6 +744,7 @@ function editClipSheet(clip) {
       const inUse = S.items.some(i => S.exercises.some(x => x.id === i.exercise_id && x.clip_id === clip.id));
       if (!(await confirmSheet(inUse ? 'Delete this video? Its exercises will also leave your workouts.' : 'Delete this video?'))) return;
       await q(sb.from('clips').delete().eq('id', clip.id), 'Deleted');
+      if (clip.storage_path) sb.storage.from('videos').remove([clip.storage_path]);
       await loadAll(); location.hash = '#library';
     };
   });
@@ -1096,23 +1168,25 @@ async function renderPlay(id) {
 }
 
 // ---------- share target & boot ----------
-function readShare() {
+let pendingShare = null;
+async function readShare() {
   const p = new URLSearchParams(location.search);
-  const share = { url: p.get('url'), text: p.get('text'), title: p.get('title') };
-  if (share.url || share.text) {
-    history.replaceState(null, '', location.pathname + location.hash);
-    sessionStorage.setItem('pendingShare', JSON.stringify(share));
+  if (p.get('shared')) {
+    // Shared from another app; the service worker parked it in IndexedDB.
+    try { pendingShare = await takeShared(); } catch {}
+  } else if (p.get('url') || p.get('text')) {
+    pendingShare = { url: p.get('url'), text: p.get('text'), title: p.get('title') };
   }
+  if (p.toString()) history.replaceState(null, '', location.pathname + location.hash);
 }
 function consumeShare() {
-  const raw = sessionStorage.getItem('pendingShare');
-  if (!raw) return;
-  sessionStorage.removeItem('pendingShare');
-  openAddSheet(JSON.parse(raw));
+  if (!pendingShare) return;
+  const share = pendingShare; pendingShare = null;
+  openAddSheet(share);
 }
 
 async function boot() {
-  readShare();
+  await readShare();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   const { data } = await sb.auth.getSession();
   S.session = data.session;
