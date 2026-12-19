@@ -1,7 +1,7 @@
 // Network first for the app's own files, so updates show up right away;
 // falls back to the cached copy when offline. Also receives shares from
 // other apps (links and video files) through the Android share sheet.
-const CACHE = 'shortlist-v10';
+const CACHE = 'shortlist-v11';
 const LIBS = 'snipbook-libs'; // supabase library, fonts and thumbnails; kept across updates
 const SHELL = ['./', './index.html', './styles.css', './app.js', './players.js', './media.js', './offline.js', './config.js', './manifest.webmanifest', './icons/icon-192.png'];
 const KEEP = [CACHE, LIBS, 'snipbook-videos'];

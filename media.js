@@ -18,14 +18,29 @@ export async function makeThumbnail(file) {
   const url = URL.createObjectURL(file);
   try {
     const v = await loadVideo(url);
-    const t = Math.min(1, (v.duration || 2) / 3);
-    await new Promise(r => { v.onseeked = r; v.currentTime = t; });
     const w = 360, h = Math.round(w * v.videoHeight / v.videoWidth) || 640;
     const c = document.createElement('canvas'); c.width = w; c.height = h;
-    c.getContext('2d').drawImage(v, 0, 0, w, h);
+    const g = c.getContext('2d', { willReadFrequently: true });
+    // Chrome can fire "seeked" before the frame is painted, which gives a black picture.
+    // Wait for a painted frame, check it isn't blank, and try a later moment if it is.
+    const dur = v.duration || 2;
+    for (const t of [Math.min(1, dur / 3), dur / 2, Math.min(dur - 0.1, 2.5)]) {
+      await new Promise(r => { v.onseeked = r; setTimeout(r, 3000); v.currentTime = Math.max(0, t); });
+      await new Promise(r => { setTimeout(r, 400); if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(() => r()); });
+      await new Promise(r => setTimeout(r, 60));
+      g.drawImage(v, 0, 0, w, h);
+      if (!isBlank(g, w, h)) break;
+    }
     const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.8));
     return { blob, duration: v.duration, width: v.videoWidth, height: v.videoHeight };
   } finally { URL.revokeObjectURL(url); }
+}
+
+function isBlank(g, w, h) {
+  const d = g.getImageData(0, 0, w, h).data;
+  let lo = 255, hi = 0;
+  for (let i = 0; i < d.length; i += 4 * 97) { const y = (d[i] + d[i + 1] + d[i + 2]) / 3; if (y < lo) lo = y; if (y > hi) hi = y; }
+  return hi - lo < 8;
 }
 
 function pickMime() {

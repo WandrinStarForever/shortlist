@@ -36,7 +36,7 @@ update public.exercises set equipment = case
   when name ~* '(band|banded)' then 'Resistance band'
   when name ~* 'kettlebell' then 'Kettlebell'
   when name ~* '(dumbbell|goblet)' then 'Dumbbell'
-  when name ~* '(barbell|ez-bar|deadlift|good morning|hip thrust|bench press)' then 'Barbell'
+  when name ~* '(barbell|ez-bar|deadlift|good morning|hip thrust|bench press|^overhead press$)' then 'Barbell'
   when name ~* '(cable|rope push|face pull)' then 'Cable Machine'
   when name ~* '(machine|leg press|lat pulldown|seated cable)' then 'Machine'
   when folder_id in (select id from public.folders where name = 'Cardio') then null

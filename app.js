@@ -377,11 +377,8 @@ function renderHome() {
   const weekStart = new Date(); weekStart.setHours(0, 0, 0, 0); weekStart.setDate(weekStart.getDate() - todayIdx());
   const weekLogs = S.logs.filter(l => new Date(l.performed_at) >= weekStart);
   const daysTrained = new Set(weekLogs.map(l => dayKey(l.performed_at))).size;
-  const lastDay = S.logs[0] ? dayLabel(dayKey(S.logs[0].performed_at)) : null;
   const plannedDays = new Set(S.schedule.map(s => s.day_of_week)).size;
-  const recipes = S.clips.filter(c => c.category === 'Recipes').length;
-  const tile = (href, icon, title, sub, id) => `<${href ? `a href="${href}"` : `button type="button" id="${id}"`} class="menu-tile">
-      <span class="mt-icon">${HOME_ICONS[icon]}</span><span class="mt-title">${title}</span><span class="mt-sub">${sub}</span></${href ? 'a' : 'button'}>`;
+  const recent = S.clips.filter(c => c.category !== 'Recipes').slice(0, 3);
   view.innerHTML = `
     <p class="muted" style="margin:0 2px 12px">${esc(date)}</p>
     ${(() => {
@@ -404,7 +401,7 @@ function renderHome() {
         if (doneSets && !inProgress) {
           return `<div class="hero-row done"><div class="grow"><div class="hero-title">\u2713 ${esc(w.name)}</div>
             <div class="hero-sub">Done today \u00b7 ${doneSets} set${doneSets === 1 ? '' : 's'} logged</div></div>
-            <a class="btn secondary hero-done-btn" href="#history">View</a></div>
+            <a class="btn secondary hero-done-btn" href="#history">Progress</a></div>
             <a class="hero-again" href="#play/${w.id}">Do it again</a>`;
         }
         if (inProgress) return '';
@@ -414,27 +411,38 @@ function renderHome() {
       }).join('') || '<div class="hero-sub">Finish your unfinished workout above.</div>' : `<div class="hero-title">Nothing planned today</div>
         <div class="hero-sub">Pick a routine to do now, or plan your week.</div>
         <div class="row" style="margin-top:12px;gap:8px;flex-wrap:wrap">
-          ${S.workouts.length ? '<a class="btn accent" href="#workouts">Choose a routine</a>' : '<a class="btn accent" href="#exercises">Build a routine</a>'}
-          <a class="btn ghost hero-ghost" href="#week">Plan the week</a></div>`}
+          ${S.workouts.length ? '<a class="btn accent" href="#workouts">Choose a routine</a>' : '<button class="btn accent" type="button" id="hero-build">Build a routine</button>'}
+          <a class="btn ghost hero-ghost" href="#week">Plan your week</a></div>`}
     </section>
-    <div class="stats-row">
-      <div><b>${daysTrained}</b><span>days trained this week</span></div>
-      <div><b>${weekLogs.length}</b><span>sets logged this week</span></div>
+    <section class="week-card">
+      <div class="row spread"><span class="wk-label">This week</span>
+        <span class="wk-sum">${plannedDays ? `${daysTrained} of ${plannedDays} planned day${plannedDays === 1 ? '' : 's'}` : `${daysTrained} day${daysTrained === 1 ? '' : 's'} trained`} \u00b7 ${weekLogs.length} set${weekLogs.length === 1 ? '' : 's'}</span></div>
+      <div class="wk-days">${DAYS.map((dn, i) => {
+        const key = (() => { const x = new Date(weekStart); x.setDate(x.getDate() + i); return dayKey(x.getTime()); })();
+        const trained = weekLogs.some(l => dayKey(l.performed_at) === key);
+        const plan = S.schedule.some(s => s.day_of_week === i);
+        const cls = trained ? 'done' : i === d ? 'today' : plan ? 'plan' : '';
+        return `<a class="wk-day ${cls}" href="#week" title="${dn}"><span>${dn[0]}</span><i>${trained ? '\u2713' : i === d ? '\u25B6' : plan ? '\u2022' : ''}</i></a>`;
+      }).join('')}</div>
+    </section>
+    <div class="quick-row">
+      <button type="button" class="quick" id="home-add"><span class="mt-icon">${HOME_ICONS.add}</span><span><b>Save a video</b><small>Link or file</small></span></button>
+      <button type="button" class="quick" id="home-build"><span class="mt-icon">${HOME_ICONS.routines}</span><span><b>Build a routine</b><small>Choose exercises</small></span></button>
     </div>
-    <div class="menu-grid">
-      ${tile('#exercises', 'exercises', 'Exercises', `${S.exercises.length} in your list`)}
-      ${tile('#workouts', 'routines', 'Routines', `${S.workouts.length} saved`)}
-      ${tile('#week', 'week', 'Week plan', plannedDays ? `${plannedDays} day${plannedDays === 1 ? '' : 's'} planned` : 'Nothing planned yet')}
-      ${tile('#history', 'history', 'History', lastDay ? `Last workout: ${lastDay}` : 'No sets logged yet')}
-      ${tile(null, 'log', 'Log a set', 'Weight and reps for any exercise', 'home-log')}
-      ${tile('#library', 'videos', 'Videos', `${S.clips.length} saved`)}
-      ${tile('#library/Recipes', 'recipes', 'Recipes', `${recipes} saved`)}
-      ${tile(null, 'add', 'Save a video', 'Paste or share a link', 'home-add')}
-    </div>`;
+    <button type="button" class="btn ghost block" id="home-log" style="margin-top:4px">${HOME_ICONS.log} Log a set for any exercise</button>
+    ${recent.length ? `<div class="row spread" style="margin-top:14px"><h2 style="margin:0">Recently saved</h2><a href="#library" class="small">View all</a></div>
+    <div class="list" style="margin-top:8px">${recent.map(c => {
+      const t = thumbFor(c); const n = S.exercises.filter(x => x.clip_id === c.id).length;
+      return `<a class="item" href="#clip/${c.id}"><div class="mini ${t ? '' : 'novid'}">${t ? `<img src="${esc(t)}" alt="">` : ''}</div>
+        <div class="grow"><div class="title">${esc(c.title || 'Untitled')}</div>
+        <div class="sub">${esc(c.category)}${n ? ` \u00b7 ${n} exercise${n === 1 ? '' : 's'}` : ' \u00b7 not in a routine yet'}</div></div></a>`;
+    }).join('')}</div>` : ''}`;
   view.querySelectorAll('.hero-again').forEach(a => a.addEventListener('click', clearPlayState));
   const dr = $('#discard-resume'); if (dr) dr.onclick = () => { clearPlayState(); renderHome(); };
   $('#home-log').onclick = () => chooseExerciseSheet('Log a set', x => (location.hash = `#log/${x.id}`));
   $('#home-add').onclick = () => openAddSheet();
+  $('#home-build').onclick = () => startPick(null);
+  const hb = $('#hero-build'); if (hb) hb.onclick = () => startPick(null);
 }
 
 function settingsSheet() {
@@ -666,7 +674,7 @@ function graphHTML(ex, all) {
 
 // ---------- History ----------
 function renderHistory() {
-  setTitle('History', '<button class="btn secondary" id="hist-log">+ Log a set</button>');
+  setTitle('Progress', '<button class="btn secondary" id="hist-log">+ Log a set</button>');
   $('#hist-log').onclick = () => chooseExerciseSheet('Log a set', x => (location.hash = `#log/${x.id}`));
   const days = groupByDay(S.logs);
   view.innerHTML = days.length ? days.map(([k, ls]) => {
@@ -720,7 +728,7 @@ const foldersOf = cat => S.folders.filter(f => f.category === cat).sort((a, b) =
 
 function renderLibrary(cat, folderId) {
   const picking = !!S.picking;
-  setTitle(picking ? 'Pick videos' : 'Library', picking
+  setTitle(picking ? 'Add videos' : 'Library', picking
     ? '<button class="btn ghost" id="pick-cancel">Cancel</button>'
     : '<button class="btn secondary" id="pick-start">Build routine</button>');
   const active = cat && S.cats.some(c => c.name === cat) ? cat : 'All';
@@ -763,7 +771,7 @@ function renderLibrary(cat, folderId) {
 
   const nc = $('#new-cat'); if (nc) nc.onclick = () => newCategorySheet(name => (location.hash = hrefFor(name)));
   const mf = $('#manage-folders'); if (mf) mf.onclick = () => manageFoldersSheet(active);
-  const ps = $('#pick-start'); if (ps) ps.onclick = () => { S.picking = new Set(); route(); };
+  const ps = $('#pick-start'); if (ps) ps.onclick = () => startPick(null);
   const pc = $('#pick-cancel'); if (pc) pc.onclick = () => { S.picking = null; S.pickDay = null; route(); };
   if (picking) {
     $('#fab').hidden = true;
@@ -1490,20 +1498,8 @@ function renderWorkouts() {
   setTitle('Routines', '<button class="btn secondary" id="new-w">+ New</button>');
   view.innerHTML = S.workouts.length
     ? `<div class="stack">${S.workouts.map(w => workoutCard(w, true)).join('')}</div>`
-    : `<div class="card empty"><strong>No routines yet</strong>Make one here, or pick exercises in the Library and tap Build routine.</div>`;
-  $('#new-w').onclick = newWorkoutSheet;
-}
-
-function newWorkoutSheet() {
-  openSheet(`<h3>New workout</h3>
-    <form class="stack" id="nw"><input class="input" name="name" placeholder="e.g. Upper body, Monday core" required autofocus>
-    <button class="btn block" type="submit">Create</button></form>`, sh => {
-    sh.querySelector('#nw').onsubmit = async e => {
-      e.preventDefault();
-      const w = await q(sb.from('workouts').insert({ name: new FormData(e.target).get('name').trim() }).select().single());
-      S.workouts.push(w); closeSheet(); location.hash = `#workout/${w.id}`;
-    };
-  });
+    : `<div class="card empty"><strong>No routines yet</strong>Tap + New, pick the exercises you want, then name your routine.</div>`;
+  $('#new-w').onclick = () => startPick(null);
 }
 
 function renderWorkout(id) {
@@ -1648,7 +1644,7 @@ function pickExercisesSheet(workoutId) {
 
 // ---------- Week ----------
 function renderWeek() {
-  setTitle('Week');
+  setTitle('Plan');
   const t = todayIdx();
   view.innerHTML = `<div class="stack">${DAYS.map((d, i) => {
     const rows = S.schedule.filter(s => s.day_of_week === i).sort((a, b) => a.position - b.position);
@@ -1681,8 +1677,9 @@ function renderWeek() {
 }
 
 function startPick(day) {
-  location.hash = '#exercises';
-  setTimeout(() => { S.picking = new Set(); S.pickDay = day; route(); }, 0);
+  const go = () => { S.picking = new Set(); S.pickDay = day; route(); };
+  if (location.hash === '#exercises') go();
+  else { location.hash = '#exercises'; setTimeout(go, 0); }
 }
 
 // ---------- Play mode ----------
