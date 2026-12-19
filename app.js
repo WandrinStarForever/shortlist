@@ -82,7 +82,7 @@ function toast(msg) {
 function setTitle(title, actions = '') {
   $('#page-title').textContent = title;
   $('#topbar-actions').innerHTML = actions;
-  document.title = title === 'Shortlist' ? 'Shortlist' : `${title} · Shortlist`;
+  document.title = title === 'Snipbook' ? 'Snipbook' : `${title} · Snipbook`;
 }
 
 function openSheet(html, onMount) {
@@ -175,7 +175,7 @@ async function loadAll() {
 
 // ---------- auth ----------
 function renderAuth(mode = 'signin', errMsg = '') {
-  setTitle('Shortlist');
+  setTitle('Snipbook');
   $('#tabbar').hidden = true; $('#fab').hidden = true;
   view.innerHTML = `
     <div class="auth">
@@ -607,7 +607,7 @@ function renderLibrary(cat, folderId) {
   let body;
   if (!list.length) {
     body = `<div class="card empty" style="margin-top:12px"><strong>No videos here yet</strong>
-      ${activeFolder ? 'Move videos into this folder from a video\u2019s edit button, or save a new one.' : 'Share a video to Shortlist from Facebook or YouTube, or tap + to paste a link.'}</div>`;
+      ${activeFolder ? 'Move videos into this folder from a video\u2019s edit button, or save a new one.' : 'Share a video to Snipbook from Facebook or YouTube, or tap + to paste a link.'}</div>`;
   } else if (active !== 'All' && !activeFolder && folders.length) {
     // grouped by folder
     const groups = [...folders.map(f => ({ name: f.name, id: f.id, clips: list.filter(c => c.folder_id === f.id) })),
@@ -1176,14 +1176,14 @@ function recordCardHTML(clip) {
   const bg = clip.thumbnail_url ? `background:linear-gradient(rgba(8,18,19,.72),rgba(8,18,19,.88)),center/cover no-repeat url('${esc(clip.thumbnail_url)}')` : '';
   return `<div class="record-card" style="${bg}">
     <div class="record-inner">
-      <div class="record-title">Bring this reel into Shortlist</div>
+      <div class="record-title">Bring this reel into Snipbook</div>
       <p>Facebook blocks most reels from playing in other apps. Add a screen recording once, and you can trim, loop and play it here.</p>
       <ol>
         <li>Tap <b>Open in Facebook</b>. On the reel, tap <b>\u22EF</b> and look for <b>Save video</b> or <b>Download</b>. If it\u2019s there, use it and skip to step 3.</li>
         <li>Otherwise, record it: open your phone\u2019s quick settings panel and tap <b>Screen record</b>, play the reel once, then stop the recording.
           <details><summary>Can\u2019t find Screen record?</summary>
           Swipe down from the top of the screen, then swipe down again so all the tiles show. Still not there? Tap the <b>pencil / Edit</b> button in that panel and drag <b>Screen record</b> into your tiles. You only need to do this once.</details></li>
-        <li>Come back to Shortlist and tap <b>Add recording</b>, then pick the newest video. Or share the video to Shortlist from your Gallery.</li>
+        <li>Come back to Snipbook and tap <b>Add recording</b>, then pick the newest video. Or share the video to Snipbook from your Gallery.</li>
       </ol>
       <div class="record-actions">
         <a class="btn secondary" id="rec-open" href="${esc(clip.url)}" target="_blank" rel="noopener">Open in Facebook</a>

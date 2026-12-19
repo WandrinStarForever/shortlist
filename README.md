@@ -1,4 +1,6 @@
-# Shortlist
+# Snipbook
+
+_Working repo name: shortlist. The app is now called Snipbook._
 
 Save short videos from Facebook, YouTube, Instagram or TikTok, cut them into
 exercises with start and end times, build workouts, plan the week and play a

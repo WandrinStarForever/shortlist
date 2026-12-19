@@ -284,7 +284,7 @@ function iframePlayer(container, src, clip, msg) {
 
 // On Android, a facebook.com link opens the Facebook app, whose Back button often
 // lands in the Facebook feed. Opening it in Chrome instead means Back closes the
-// tab and returns to Shortlist.
+// tab and returns to Snipbook.
 export function chromeHref(url) {
   try {
     if (!/Android/i.test(navigator.userAgent) || !/^https:\/\//.test(url)) return url;

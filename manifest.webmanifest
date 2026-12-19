@@ -1,7 +1,7 @@
 {
-  "name": "Shortlist",
-  "short_name": "Shortlist",
-  "description": "Save short videos, trim them into exercises and play your workouts.",
+  "name": "Snipbook",
+  "short_name": "Snipbook",
+  "description": "Snip workout and healthy-eating videos into a book you can play: exercises, routines, recipes and your progress.",
   "id": "./",
   "start_url": "./#home",
   "scope": "./",
