@@ -115,6 +115,9 @@ export function mountPlayer(container, clip, opts = {}) {
   container.innerHTML = '';
   container.classList.toggle('landscape', clip.platform === 'youtube' && !isVertical(clip));
   if (clip.storage_path && opts.resolveFile) return filePlayer(container, clip, opts);
+  if (clip.platform === 'facebook' && opts.noEmbed) {
+    return iframePlayer(container, null, clip, 'Facebook won\u2019t play this reel here. Add a screen recording on its video page to loop it in workouts.');
+  }
   switch (clip.platform) {
     case 'youtube': return youtubePlayer(container, clip, opts);
     case 'facebook': return facebookPlayer(container, clip, opts);
@@ -266,9 +269,9 @@ function filePlayer(container, clip, opts) {
   };
 }
 
-function iframePlayer(container, src, clip) {
+function iframePlayer(container, src, clip, msg) {
   if (!src) {
-    container.appendChild(openLink(clip, 'This site can\u2019t be played inside the app.'));
+    container.appendChild(openLink(clip, msg || 'This site can\u2019t be played inside the app.'));
   } else {
     const f = document.createElement('iframe');
     f.src = src;

@@ -13,6 +13,7 @@ const todayIdx = () => (new Date().getDay() + 6) % 7; // 0 = Monday
 const S = {
   session: null,
   cats: [], clips: [], exercises: [], workouts: [], items: [], schedule: [], folders: [],
+  tryEmbed: new Set(), // clips the user asked to try the blocked embed for
   picking: null, // Set of clip ids while building a routine from the library
   pickDay: null, // day to schedule the new routine on, when started from the Week tab
   loaded: false,
@@ -541,6 +542,8 @@ function openAddSheet(prefill = {}) {
         <label class="btn secondary" style="flex:none">\u{1F3AC} Video file<input type="file" name="file" accept="video/*" hidden></label>
         <span class="small muted" id="file-label">${file ? esc(file.name || 'Shared video') : 'For reels that won\u2019t play here: add a screen recording'}</span>
       </div>
+      <label class="field" id="attach-wrap" hidden>This recording is for
+        <select class="input" name="attach"></select></label>
       <label class="field">Name<input class="input" name="title" value="${esc(title)}" placeholder="Looking up the video\u2026"></label>
       <div class="fields-2">
         <label class="field">Category<select class="input" name="category">${catOptions(cat0)}</select></label>
@@ -587,15 +590,42 @@ function openAddSheet(prefill = {}) {
     form.category.onchange = () => { form.folder.innerHTML = folderOptions(form.category.value, null); update(); };
     wireFolderSelect(form);
     const fileLabel = sh.querySelector('#file-label');
+    const attachWrap = sh.querySelector('#attach-wrap');
+    const newOnly = [...sh.querySelectorAll('#add-form > :not(#attach-wrap):not(.file-row):not([type=submit]):not(#add-preview)')];
     const showFile = () => {
       fileLabel.textContent = file ? `${file.name || 'Shared video'} \u00b7 ${(file.size / 1048576).toFixed(1)} MB` : fileLabel.textContent;
       if (file && !titleEdited && !form.title.value) form.title.placeholder = 'e.g. Banded side twist';
+      if (!file) return;
+      const waiting = S.clips.filter(c => !c.storage_path && c.platform !== 'youtube');
+      if (!waiting.length) return;
+      let last = null;
+      try { const l = JSON.parse(localStorage.getItem('lastExternal') || 'null'); if (l && Date.now() - l.t < 3 * 3600e3) last = l.id; } catch {}
+      form.attach.innerHTML = `<option value="">A new video</option>` +
+        waiting.map(c => `<option value="${c.id}" ${c.id === last ? 'selected' : ''}>${esc(c.title || 'Untitled video')}</option>`).join('');
+      attachWrap.hidden = false;
+      const sync = () => {
+        newOnly.forEach(el => (el.hidden = !!form.attach.value));
+        if (!form.attach.value) bits.hidden = form.category.value !== 'Workout';
+        form.querySelector('[type=submit]').textContent = form.attach.value ? 'Add recording' : 'Save';
+      };
+      form.attach.onchange = sync; sync();
     };
     form.file.onchange = () => { if (form.file.files[0]) { file = form.file.files[0]; showFile(); } };
     showFile();
     update();
     form.onsubmit = async e => {
       e.preventDefault();
+      if (file && form.attach && form.attach.value) {
+        const target = byId(S.clips, form.attach.value);
+        const btn = form.querySelector('[type=submit]'); btn.disabled = true;
+        closeSheet();
+        location.hash = `#clip/${target.id}`;
+        setTimeout(() => {
+          const st = document.querySelector('#rec-status') || document.querySelector('#attach-status');
+          attachFile(target, file, st);
+        }, 50);
+        return;
+      }
       const raw = findUrl(form.url.value) || form.url.value.trim();
       let p = raw ? parseLink(raw) : null;
       if (!p && !file) return toast('Paste a link or choose a video file');
@@ -651,7 +681,7 @@ function renderClip(id) {
       <span class="muted small">${esc(clip.category)} · ${clip.storage_path ? 'your video file' : esc(clip.platform)}</span>
       <span class="muted small" id="now"></span>
     </div>
-    <div class="file-row" style="margin-top:8px">
+    <div class="file-row" style="margin-top:8px" ${clip.platform === 'facebook' && !clip.storage_path ? 'hidden' : ''}>
       <label class="btn ${clip.storage_path || clip.platform === 'youtube' ? 'ghost' : 'secondary'}" style="flex:none">
         ${clip.storage_path ? 'Replace video file' : '\u{1F3AC} Use my own video file'}<input type="file" id="attach" accept="video/*" hidden></label>
       <span class="small muted" id="attach-status">${clip.storage_path || clip.platform === 'youtube' ? '' : 'If the reel won\u2019t play here, add a screen recording of it.'}</span>
@@ -675,7 +705,14 @@ function renderClip(id) {
     <h2>Notes</h2>
     <textarea class="input" id="notes" placeholder="${clip.category === 'Recipes' ? 'Ingredients, oven temperature, changes you made…' : 'Anything to remember'}">${esc(clip.notes || '')}</textarea>`;
 
-  S.player = mountPlayer($('#player'), clip, { start: 0 });
+  const needsFile = clip.platform === 'facebook' && !clip.storage_path;
+  if (needsFile && !S.tryEmbed.has(clip.id)) {
+    $('#player').innerHTML = recordCardHTML(clip);
+    $('#player').classList.add('record-host');
+    wireRecordCard(clip);
+  } else {
+    S.player = mountPlayer($('#player'), clip, { start: 0 });
+  }
   const now = $('#now');
   const tick = setInterval(() => {
     if (!document.body.contains(now)) return clearInterval(tick);
@@ -684,21 +721,7 @@ function renderClip(id) {
   }, 400);
 
   $('#clip-edit').onclick = () => editClipSheet(clip);
-  $('#attach').onchange = async e => {
-    const f = e.target.files[0]; if (!f) return;
-    const st = $('#attach-status');
-    try {
-      stopPlayer();
-      const up = await uploadVideoFile(f, msg => (st.textContent = msg));
-      const old = clip.storage_path;
-      const patch = { storage_path: up.path };
-      if (!clip.thumbnail_url && up.thumb) patch.thumbnail_url = up.thumb;
-      await q(sb.from('clips').update(patch).eq('id', clip.id));
-      Object.assign(clip, patch);
-      if (old) sb.storage.from('videos').remove([old]);
-      toast('Video file added'); route();
-    } catch (err) { st.textContent = err.message; toast(err.message); }
-  };
+  $('#attach').onchange = e => attachFile(clip, e.target.files[0], $('#attach-status'));
   const notes = $('#notes');
   notes.onchange = async () => {
     clip.notes = notes.value;
@@ -713,6 +736,51 @@ function renderClip(id) {
   view.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => exerciseSheet(clip, byId(S.exercises, b.dataset.edit)));
   const addEx = $('#add-ex'); if (addEx) addEx.onclick = () => exerciseSheet(clip, null);
   const tw = $('#to-workout'); if (tw) tw.onclick = () => addToWorkoutSheet(exs);
+}
+
+// Attach a recording or saved video to an existing clip.
+async function attachFile(clip, f, statusEl) {
+  if (!f) return;
+  const say = msg => { if (statusEl) statusEl.textContent = msg; };
+  try {
+    stopPlayer();
+    const up = await uploadVideoFile(f, say);
+    const old = clip.storage_path;
+    const patch = { storage_path: up.path };
+    if (!clip.thumbnail_url && up.thumb) patch.thumbnail_url = up.thumb;
+    await q(sb.from('clips').update(patch).eq('id', clip.id));
+    Object.assign(clip, patch);
+    if (old) sb.storage.from('videos').remove([old]);
+    localStorage.removeItem('lastExternal');
+    toast('Recording added. Now set start and end for each exercise.');
+    if (location.hash === `#clip/${clip.id}`) route(); else location.hash = `#clip/${clip.id}`;
+  } catch (err) { say(err.message); toast(err.message); }
+}
+
+function recordCardHTML(clip) {
+  const bg = clip.thumbnail_url ? `background:linear-gradient(rgba(8,18,19,.72),rgba(8,18,19,.88)),center/cover no-repeat url('${esc(clip.thumbnail_url)}')` : '';
+  return `<div class="record-card" style="${bg}">
+    <div class="record-inner">
+      <div class="record-title">Bring this reel into Shortlist</div>
+      <p>Facebook blocks most reels from playing in other apps. Add a screen recording once, and you can trim, loop and play it here.</p>
+      <ol>
+        <li>Tap <b>Open in Facebook</b> and let the reel play.</li>
+        <li>Swipe down twice and tap <b>Screen record</b>. Stop it after one full play.</li>
+        <li>Come back here and tap <b>Add recording</b>, or share the recording to Shortlist.</li>
+      </ol>
+      <div class="record-actions">
+        <a class="btn secondary" id="rec-open" href="${esc(clip.url)}" target="_blank" rel="noopener">Open in Facebook</a>
+        <label class="btn accent">Add recording<input type="file" id="rec-file" accept="video/*" hidden></label>
+      </div>
+      <div class="small" id="rec-status" style="min-height:1.2em;margin-top:8px"></div>
+      <button class="btn ghost small" id="rec-try" style="color:#cfe3df">Try playing it here anyway</button>
+    </div>
+  </div>`;
+}
+function wireRecordCard(clip) {
+  $('#rec-open').onclick = () => localStorage.setItem('lastExternal', JSON.stringify({ id: clip.id, t: Date.now() }));
+  $('#rec-file').onchange = e => attachFile(clip, e.target.files[0], $('#rec-status'));
+  $('#rec-try').onclick = () => { S.tryEmbed.add(clip.id); route(); };
 }
 
 function editClipSheet(clip) {
@@ -1105,7 +1173,7 @@ async function renderPlay(id) {
       P.clipKey = key;
       stopPlayer();
       const clip = byId(S.clips, st.ex.clip_id);
-      S.player = mountPlayer($('#player'), clip, { start: st.ex.start_sec ?? 0, end: st.ex.end_sec, loop: true, autoplay: true, muted: P.muted });
+      S.player = mountPlayer($('#player'), clip, { start: st.ex.start_sec ?? 0, end: st.ex.end_sec, loop: true, autoplay: true, muted: P.muted, noEmbed: clip.platform === 'facebook' });
     }
     els.name.textContent = st.ex.name;
     if (st.kind === 'rest') {

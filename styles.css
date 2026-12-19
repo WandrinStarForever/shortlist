@@ -237,3 +237,17 @@ h2 .muted { text-transform: none; letter-spacing: 0; font-weight: 600; }
 .file-row .btn { cursor: pointer; }
 html:has(body.playing) { background: #0b1213; }
 body.playing .player { max-height: 52vh; }
+.player { isolation: isolate; contain: paint; }
+.record-host { aspect-ratio: auto !important; max-height: none !important; min-height: 360px; }
+.record-card {
+  position: relative; inset: auto; min-height: 360px; height: 100%; display: flex; align-items: center;
+  background: linear-gradient(160deg, #24524f, #0f2f35); color: #f2f5f4; padding: 22px 20px;
+}
+.record-inner { width: 100%; }
+.record-title { font-size: 20px; font-weight: 800; margin-bottom: 6px; }
+.record-card p { margin: 0 0 10px; color: #d5e2df; }
+.record-card ol { margin: 0 0 14px; padding-left: 20px; color: #e8efed; line-height: 1.5; }
+.record-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.record-actions .btn { flex: 1; cursor: pointer; }
+.record-card .btn.secondary { background: rgba(255,255,255,.14); color: #fff; }
+.player.record-host > .record-card { position: relative !important; inset: auto !important; height: auto !important; min-height: 360px; }
