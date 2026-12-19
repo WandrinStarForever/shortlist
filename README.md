@@ -18,3 +18,12 @@ Share menu of other apps.
 - `supabase/*.sql`: database tables, folders, storage buckets and row level security
 - `supabase/functions/link-info`: looks up a link's caption and thumbnail
 - `config.js`: Supabase URL and publishable key (safe to be public)
+
+## Offline
+
+- Video files (MoveKit clips, screen recordings) are kept on the phone the first time they play (Cache API, `snipbook-videos`).
+- Each routine has **Download for offline**; Settings has **Download all exercise videos** and **Remove downloaded videos**.
+- On Wi-Fi the app quietly saves today's planned routine a few seconds after opening.
+- The app keeps a copy of your lists in IndexedDB (`snipbook-offline`), so it opens with no signal.
+- Sets logged offline wait in a queue and sync (upsert by id) when the connection is back.
+- YouTube, Facebook, TikTok and Instagram links always need a connection.

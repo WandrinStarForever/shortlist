@@ -1,14 +1,19 @@
 // Network first for the app's own files, so updates show up right away;
 // falls back to the cached copy when offline. Also receives shares from
 // other apps (links and video files) through the Android share sheet.
-const CACHE = 'shortlist-v9';
-const SHELL = ['./', './index.html', './styles.css', './app.js', './players.js', './media.js', './config.js', './manifest.webmanifest', './icons/icon-192.png'];
+const CACHE = 'shortlist-v10';
+const LIBS = 'snipbook-libs'; // supabase library, fonts and thumbnails; kept across updates
+const SHELL = ['./', './index.html', './styles.css', './app.js', './players.js', './media.js', './offline.js', './config.js', './manifest.webmanifest', './icons/icon-192.png'];
+const KEEP = [CACHE, LIBS, 'snipbook-videos'];
+// Files from other sites that the app needs to start: kept on the phone and refreshed in the background.
+const isLib = url => url.hostname === 'cdn.jsdelivr.net' || url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com'
+  || (url.hostname.endsWith('.supabase.co') && url.pathname.startsWith('/storage/v1/object/public/thumbs/'));
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => !KEEP.includes(k)).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
 
 function putShared(value) {
@@ -38,6 +43,15 @@ self.addEventListener('fetch', e => {
       } catch (_) { /* fall through to the app anyway */ }
       return Response.redirect(new URL('./?shared=1#library', self.registration.scope).href, 303);
     })());
+    return;
+  }
+  if (e.request.method === 'GET' && isLib(url)) {
+    e.respondWith(caches.open(LIBS).then(async c => {
+      const hit = await c.match(e.request);
+      const net = fetch(e.request).then(res => { if (res.ok || res.type === 'opaque') c.put(e.request, res.clone()); return res; });
+      if (hit) { net.catch(() => {}); return hit; }
+      return net;
+    }));
     return;
   }
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;

@@ -349,3 +349,6 @@ body.playing .play-controls {
 .radio-row input { width: 20px; height: 20px; accent-color: var(--brand); flex: none; }
 .equip-chips { margin-top: 2px; }
 .equip-chips .chip { font-size: 12px; padding: 5px 10px; }
+
+.offline-bar { position: sticky; top: 0; z-index: 9; margin: 0 16px 8px; padding: 8px 12px; border-radius: 12px;
+  background: var(--accent); color: var(--accent-ink); font-size: 13px; font-weight: 700; text-align: center; }

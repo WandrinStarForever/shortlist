@@ -2,6 +2,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 import { findUrl, parseLink, parseTime, fmtTime, mountPlayer as mountRaw } from './players.js';
 import { prepareVideo, makeThumbnail, takeShared } from './media.js';
+import * as OFF from './offline.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
@@ -23,13 +24,19 @@ const S = {
 
 // ---------- video files ----------
 const signed = new Map();
-async function resolveFile(path) {
+async function signedUrl(path) {
   const hit = signed.get(path);
   if (hit && hit.exp > Date.now()) return hit.url;
   const { data, error } = await sb.storage.from('videos').createSignedUrl(path, 6 * 3600);
-  if (error) { toast('Couldn\u2019t load the video file'); return null; }
+  if (error) return null;
   signed.set(path, { url: data.signedUrl, exp: Date.now() + 5.5 * 3600 * 1000 });
   return data.signedUrl;
+}
+// Plays from the phone when the video was saved there; otherwise downloads it once and keeps it.
+async function resolveFile(path) {
+  const url = await OFF.videoUrl(path, signedUrl);
+  if (!url) toast(navigator.onLine ? 'Couldn\u2019t load the video file' : 'This video isn\u2019t saved on your phone yet');
+  return url;
 }
 const mountPlayer = (el, clip, opts = {}) => mountRaw(el, clip, { ...opts, resolveFile });
 
@@ -154,6 +161,23 @@ function rangeLabel(ex) {
 
 // ---------- data ----------
 async function loadAll() {
+  try { await loadOnline(); S.offline = false; }
+  catch (e) {
+    const snap = await OFF.loadSnapshot();
+    if (!snap) throw e;
+    await readQueue();
+    Object.assign(S, { cats: snap.cats, clips: snap.clips, exercises: snap.exercises, workouts: snap.workouts,
+      items: snap.items, schedule: snap.schedule, folders: snap.folders, logs: snap.logs, loaded: true, offline: true });
+    mergeQueued();
+  }
+  updateOfflineBar();
+}
+function snapshot() {
+  const { cats, clips, exercises, workouts, items, schedule, folders, logs } = S;
+  OFF.saveSnapshot({ cats, clips, exercises, workouts, items, schedule, folders, logs });
+}
+async function loadOnline() {
+  await flushQueue();
   const [cats, clips, exercises, workouts, items, schedule, folders, logs] = await Promise.all([
     sb.from('categories').select('*').order('position'),
     sb.from('clips').select('*').order('created_at', { ascending: false }),
@@ -165,12 +189,81 @@ async function loadAll() {
     sb.from('set_logs').select('*').order('performed_at', { ascending: false }).limit(5000),
   ]);
   const err = [cats, clips, exercises, workouts, items, schedule, folders, logs].find(r => r.error);
-  if (err) { toast(err.error.message); throw err.error; }
+  if (err) throw err.error;
   S.folders = folders.data;
   S.logs = logs.data;
   S.cats = cats.data; S.clips = clips.data; S.exercises = exercises.data;
   S.workouts = workouts.data; S.items = items.data; S.schedule = schedule.data;
   S.loaded = true;
+  mergeQueued();
+  snapshot();
+}
+
+// ---------- offline ----------
+let queue = [];
+function mergeQueued() {
+  for (const r of queue) if (!S.logs.some(l => l.id === r.id)) S.logs.unshift(r);
+  S.logs.sort((a, b) => new Date(b.performed_at) - new Date(a.performed_at));
+}
+async function readQueue() {
+  for (const r of await OFF.loadQueue()) if (!queue.some(x => x.id === r.id)) queue.push(r);
+}
+async function flushQueue() {
+  await readQueue();
+  if (!queue.length || !navigator.onLine) return;
+  const rows = queue.map(({ _pending, ...r }) => r);
+  const { error } = await sb.from('set_logs').upsert(rows);
+  if (!error) {
+    const n = queue.length; queue = []; await OFF.saveQueue(queue);
+    S.logs.forEach(l => { delete l._pending; });
+    toast(`Synced ${n} set${n === 1 ? '' : 's'} logged offline`);
+  }
+}
+function updateOfflineBar() {
+  const bar = $('#offline-bar'); if (!bar) return;
+  const off = !navigator.onLine || S.offline;
+  bar.hidden = !off && !queue.length;
+  bar.textContent = off ? `Offline \u2014 saved videos still play${queue.length ? ` \u00b7 ${queue.length} set${queue.length === 1 ? '' : 's'} waiting to sync` : ''}`
+    : `Syncing ${queue.length} set${queue.length === 1 ? '' : 's'}\u2026`;
+}
+window.addEventListener('online', async () => {
+  updateOfflineBar();
+  if (!S.session) return;
+  try { await loadOnline(); S.offline = false; } catch {}
+  updateOfflineBar();
+});
+window.addEventListener('offline', updateOfflineBar);
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState !== 'visible' || !S.session || !navigator.onLine || (!S.offline && !queue.length)) return;
+  try { await loadOnline(); S.offline = false; } catch {}
+  updateOfflineBar();
+});
+
+const clipPathsFor = exIds => [...new Set(exIds.map(id => byId(S.exercises, id)).filter(Boolean)
+  .map(ex => byId(S.clips, ex.clip_id)).filter(c => c && c.storage_path).map(c => c.storage_path))];
+const workoutPaths = wid => clipPathsFor(S.items.filter(i => i.workout_id === wid).map(i => i.exercise_id));
+const allPaths = () => [...new Set(S.clips.filter(c => c.storage_path).map(c => c.storage_path))];
+
+async function downloadVideos(paths, btn, doneLabel) {
+  if (!paths.length) { toast('No video files to save \u2014 links to YouTube or Facebook can\u2019t be saved offline'); return; }
+  if (!navigator.onLine) { toast('Connect to the internet to download'); return; }
+  OFF.askToKeepStorage();
+  const label = btn && btn.innerHTML; if (btn) btn.disabled = true;
+  const { failed } = await OFF.saveVideos(paths, signedUrl, (d, n) => { if (btn) btn.textContent = `Downloading\u2026 ${d} of ${n}`; });
+  if (btn) { btn.disabled = false; btn.innerHTML = doneLabel || label; }
+  toast(failed ? `${failed} video${failed === 1 ? '' : 's'} didn\u2019t download \u2014 try again` : 'Saved on this phone \u2713');
+}
+async function offlineStatus(paths) {
+  let saved = 0; for (const p of paths) if (await OFF.isVideoSaved(p)) saved++;
+  return saved;
+}
+// On Wi-Fi, quietly save today's routine so it plays at the gym.
+async function autoSaveToday() {
+  const c = navigator.connection;
+  if (!navigator.onLine || (c && (c.type === 'cellular' || c.saveData))) return;
+  const ids = S.schedule.filter(x => x.day_of_week === todayIdx()).map(x => x.workout_id);
+  const paths = [...new Set(ids.flatMap(workoutPaths))];
+  if (paths.length) OFF.saveVideos(paths, signedUrl);
 }
 
 // ---------- auth ----------
@@ -350,6 +443,10 @@ function settingsSheet() {
     <div class="stack">
       <div><div class="small muted" style="font-weight:700;margin-bottom:6px">Weight unit</div>
         <div class="seg"><button data-u="lb" class="${unit() === 'lb' ? 'on' : ''}">lb</button><button data-u="kg" class="${unit() === 'kg' ? 'on' : ''}">kg</button></div></div>
+      <div><div class="small muted" style="font-weight:700;margin-bottom:6px">Offline videos</div>
+        <p class="small muted" style="margin:0 0 8px" id="off-info">Checking\u2026</p>
+        <button class="btn secondary block" id="off-all">Download all exercise videos</button>
+        <button class="btn ghost block" id="off-clear" style="margin-top:6px">Remove downloaded videos</button></div>
       <p class="small muted" style="margin:6px 0 0">Signed in as ${esc(email)}. Your logged sets are private to you; exercises, videos and routines are shared.</p>
       <button class="btn secondary block" id="sign-out">Sign out on this device</button>
     </div>`, sh => {
@@ -359,6 +456,14 @@ function settingsSheet() {
       toast(`Weights in ${b.dataset.u}`);
     });
     sh.querySelector('#sign-out').onclick = async () => { closeSheet(); await sb.auth.signOut({ scope: 'local' }); };
+    const info = sh.querySelector('#off-info');
+    const refresh = async () => {
+      const paths = allPaths(), saved = await offlineStatus(paths), est = await OFF.storageEstimate();
+      info.textContent = `${saved} of ${paths.length} video files saved on this phone${est ? ` \u00b7 using ${est.usedMB} MB` : ''}. Videos you play are kept automatically. YouTube and Facebook links need a connection.`;
+    };
+    refresh();
+    sh.querySelector('#off-all').onclick = async e => { await downloadVideos(allPaths(), e.currentTarget); refresh(); };
+    sh.querySelector('#off-clear').onclick = async () => { await OFF.removeSavedVideos(); toast('Downloaded videos removed'); refresh(); };
   });
 }
 
@@ -393,14 +498,33 @@ function lastSetFor(exId, setNo, beforeTs = Infinity) {
   const sameDay = prev.filter(l => dayKey(l.performed_at) === lastDayKey);
   return sameDay.find(l => l.set_number === setNo) || sameDay[0];
 }
+async function queueLog(row, existingId) {
+  const old = existingId && S.logs.find(l => l.id === existingId);
+  const full = { ...(old || {}), ...row, id: existingId || crypto.randomUUID(), user_id: S.session.user.id,
+    performed_at: (old && old.performed_at) || new Date().toISOString(), _pending: true };
+  queue = queue.filter(r => r.id !== full.id); queue.push(full); await OFF.saveQueue(queue);
+  const i = S.logs.findIndex(l => l.id === full.id);
+  if (i >= 0) S.logs[i] = full; else S.logs.unshift(full);
+  snapshot(); updateOfflineBar();
+  return full;
+}
 async function saveLog(row, existingId) {
-  if (existingId) {
-    const data = await q(sb.from('set_logs').update(row).eq('id', existingId).select().single());
-    const i = S.logs.findIndex(l => l.id === existingId); if (i >= 0) S.logs[i] = data;
-    return data;
+  if (!navigator.onLine || S.offline || queue.some(r => r.id === existingId)) return queueLog(row, existingId);
+  try { return await saveLogOnline(row, existingId); }
+  catch (e) { if (e && /fetch|network/i.test(e.message || '')) return queueLog(row, existingId); throw e; }
+}
+async function saveLogOnline(row, existingId) {
+  const res = existingId
+    ? await sb.from('set_logs').update(row).eq('id', existingId).select().single()
+    : await sb.from('set_logs').insert(row).select().single();
+  if (res.error) {
+    if (/fetch|network/i.test(res.error.message || '')) throw res.error;
+    toast(res.error.message || 'Something went wrong'); throw res.error;
   }
-  const data = await q(sb.from('set_logs').insert(row).select().single());
-  S.logs.unshift(data);
+  const data = res.data;
+  const i = S.logs.findIndex(l => l.id === data.id);
+  if (i >= 0) S.logs[i] = data; else S.logs.unshift(data);
+  snapshot();
   return data;
 }
 
@@ -472,8 +596,10 @@ function renderLog(exId, tab = 'track') {
       toast('Set saved'); renderLog(exId, 'track');
     };
     body.querySelectorAll('[data-dellog]').forEach(b => b.onclick = async () => {
-      await q(sb.from('set_logs').delete().eq('id', b.dataset.dellog));
-      S.logs = S.logs.filter(l => l.id !== b.dataset.dellog); renderLog(exId, 'track');
+      const id = b.dataset.dellog;
+      if (queue.some(r => r.id === id)) { queue = queue.filter(r => r.id !== id); await OFF.saveQueue(queue); updateOfflineBar(); }
+      else await q(sb.from('set_logs').delete().eq('id', id));
+      S.logs = S.logs.filter(l => l.id !== id); snapshot(); renderLog(exId, 'track');
     });
   } else if (tab === 'history') {
     const days = groupByDay(all);
@@ -1389,6 +1515,7 @@ function renderWorkout(id) {
   const st = workoutStats(w);
   view.innerHTML = `
     ${items.length ? `<a class="btn accent big block" href="#play/${w.id}">${ICON.play} Start workout · ~${st.mins} min</a>` : ''}
+    ${workoutPaths(id).length ? `<button class="btn secondary block" id="w-offline" style="margin-top:8px">\u2B07 Download for offline</button>` : ''}
     <h2>Days</h2>
     <div class="chips">${DAYS.map((d, i) => `<button class="chip ${days.has(i) ? 'active' : ''}" data-day="${i}">${d.slice(0, 3)}</button>`).join('')}</div>
     <h2>Exercises</h2>
@@ -1412,6 +1539,12 @@ function renderWorkout(id) {
     </div>
     <button class="btn secondary block" id="add-items" style="margin-top:12px">+ Add exercises</button>`;
 
+  const offBtn = $('#w-offline');
+  if (offBtn) {
+    const paths = workoutPaths(id);
+    offlineStatus(paths).then(n => { if (n === paths.length && offBtn.isConnected) offBtn.textContent = '\u2713 Saved for offline'; });
+    offBtn.onclick = () => downloadVideos(paths, offBtn, '\u2713 Saved for offline');
+  }
   $('#w-edit').onclick = () => openSheet(`<h3>Workout</h3>
     <form class="stack" id="wf"><label class="field">Name<input class="input" name="name" value="${esc(w.name)}" required></label>
     <button class="btn block" type="submit">Save</button>
@@ -1785,11 +1918,11 @@ async function boot() {
   S.session = data.session;
   sb.auth.onAuthStateChange(async (_e, session) => {
     const was = !!S.session; S.session = session;
-    if (session && !was) { await loadAll(); route(); consumeShare(); }
+    if (session && !was) { try { await loadAll(); } catch {} route(); consumeShare(); }
     if (!session) { S.loaded = false; route(); }
   });
-  if (S.session) { await loadAll(); }
+  if (S.session) { try { await loadAll(); } catch { toast('No connection, and nothing saved on this phone yet'); } }
   route();
-  if (S.session) consumeShare();
+  if (S.session) { consumeShare(); setTimeout(autoSaveToday, 4000); }
 }
 boot();
