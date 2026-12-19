@@ -29,7 +29,8 @@ export async function makeThumbnail(file) {
 }
 
 function pickMime() {
-  const opts = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4'];
+  // MP4 first: Chrome's WebM recordings carry no duration, which makes seeking unreliable.
+  const opts = ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
   return opts.find(m => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || '';
 }
 
