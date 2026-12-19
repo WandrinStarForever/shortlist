@@ -251,3 +251,20 @@ body.playing .player { max-height: 52vh; }
 .record-actions .btn { flex: 1; cursor: pointer; }
 .record-card .btn.secondary { background: rgba(255,255,255,.14); color: #fff; }
 .player.record-host > .record-card { position: relative !important; inset: auto !important; height: auto !important; min-height: 360px; }
+
+/* Library switch, exercise list, no-video */
+.lib-seg { display: flex; }
+.lib-seg a { flex: 1; text-align: center; text-decoration: none; border-radius: 9px; padding: 9px 14px; font-weight: 700; color: var(--ink-2); }
+.lib-seg a.on { background: var(--surface); color: var(--brand); box-shadow: var(--shadow); }
+.ex-row { width: 100%; border: 0; cursor: pointer; font: inherit; color: inherit; }
+.ex-row.picked { outline: 2px solid var(--accent); }
+.tick-box { width: 24px; height: 24px; border-radius: 7px; border: 2px solid var(--line); display: grid; place-items: center; font-weight: 800; flex: none; }
+.ex-row.picked .tick-box { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.mini.novid { background: #e9eeec; }
+.mini svg { width: 22px; height: 22px; margin: 17px 11px; color: #fff; }
+.player.novideo { aspect-ratio: auto; min-height: 180px; }
+.novideo-card { position: relative !important; inset: auto !important; height: auto !important; min-height: 180px; display: grid; place-content: center; text-align: center; padding: 24px; background: linear-gradient(160deg, #24524f, #0f2f35); }
+.nv-name { font-size: 26px; font-weight: 800; color: #fff; }
+.nv-notes { color: #cfe3df; margin-top: 8px; }
+.record-card details { margin-top: 6px; color: #cfe3df; font-size: 14px; }
+.record-card summary { cursor: pointer; text-decoration: underline; }

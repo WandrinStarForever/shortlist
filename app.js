@@ -143,6 +143,7 @@ function exDose(x) {
   return parts.join(' · ');
 }
 function rangeLabel(ex) {
+  if (!ex.clip_id) return 'No video';
   if (ex.start_sec == null && ex.end_sec == null) return 'Whole video';
   return `${fmtTime(ex.start_sec ?? 0)}–${ex.end_sec != null ? fmtTime(ex.end_sec) : 'end'}`;
 }
@@ -208,8 +209,8 @@ function route() {
   stopPlayMode();
   closeSheet();
   const [name, arg, arg2] = location.hash.replace(/^#/, '').split('/').map(decodeURIComponent);
-  if (name !== 'library') { S.picking = null; S.pickDay = null; }
-  const tab = { clip: 'library', workout: 'workouts', play: '' }[name] ?? (name || 'today');
+  if (name !== 'library' && name !== 'exercises') { S.picking = null; S.pickDay = null; }
+  const tab = { clip: 'library', exercises: 'library', workout: 'workouts', play: '' }[name] ?? (name || 'today');
   document.querySelectorAll('#tabbar a').forEach(a => a.classList.toggle('active', a.dataset.tab === tab));
   $('#tabbar').hidden = name === 'play';
   $('#fab').hidden = !['library', 'today', ''].includes(name || '');
@@ -217,6 +218,7 @@ function route() {
   window.scrollTo(0, 0);
   switch (name) {
     case 'library': return renderLibrary(arg, arg2);
+    case 'exercises': return renderExercises(arg);
     case 'clip': return renderClip(arg);
     case 'workouts': return renderWorkouts();
     case 'workout': return renderWorkout(arg);
@@ -241,10 +243,10 @@ function renderToday() {
     <h2>Planned for today</h2>
     ${planned.length ? `<div class="stack">${planned.map(w => workoutCard(w, true)).join('')}</div>` : `
       <div class="card empty"><strong>Nothing planned today</strong>
-        ${S.workouts.length ? 'Add a workout to today on the Week tab, or start one below.' : 'Save a few exercise videos, then build your first workout.'}
+        ${S.workouts.length ? 'Add a workout to today on the Week tab, or start one below.' : 'Pick exercises from the list (videos optional) and build your first routine.'}
         <div class="row" style="justify-content:center;margin-top:14px;gap:8px">
           <a class="btn secondary" href="#week">Plan the week</a>
-          ${S.workouts.length ? '' : '<button class="btn" id="first-add">Save a video</button>'}
+          ${S.workouts.length ? '' : '<a class="btn" href="#exercises">Browse exercises</a>'}
         </div>
       </div>`}
     ${S.workouts.length && !planned.length ? `<h2>Your workouts</h2><div class="stack">${S.workouts.slice(0, 4).map(w => workoutCard(w, true)).join('')}</div>` : ''}
@@ -277,7 +279,7 @@ function clipTile(c, picking = false) {
   const folder = c.folder_id && byId(S.folders, c.folder_id);
   const sub = folder ? `<div class="tile-sub">${esc(folder.name)}</div>` : '';
   if (picking) {
-    return `<a class="tile pickable ${S.picking.has(c.id) ? 'picked' : ''}" href="#" data-pick="${c.id}">
+    return `<a class="tile pickable ${S.picking.has('c:' + c.id) ? 'picked' : ''}" href="#" data-pick="c:${c.id}">
       ${clipThumbHTML(c, c.category === 'Workout' && n > 1 ? n : 0)}<span class="tick">\u2713</span>
       <div class="tile-title">${esc(c.title || 'Untitled video')}</div>${sub}</a>`;
   }
@@ -316,7 +318,8 @@ function renderLibrary(cat, folderId) {
   }
 
   view.innerHTML = `
-    <div class="chips" id="cats">
+    ${libSwitch('videos')}
+    <div class="chips" id="cats" style="margin-top:10px">
       ${['All', ...S.cats.map(c => c.name)].map(n => `<a class="chip ${n === active ? 'active' : ''}" href="${hrefFor(n)}">${esc(n)}</a>`).join('')}
       ${picking ? '' : '<button class="chip" id="new-cat">+ Category</button>'}
     </div>
@@ -346,6 +349,76 @@ function renderLibrary(cat, folderId) {
     });
     $('#pick-done').onclick = () => buildRoutineSheet();
   }
+}
+
+// Library header: switch between videos and the exercise list.
+function libSwitch(active) {
+  return `<div class="seg lib-seg">
+    <a href="#library" class="${active === 'videos' ? 'on' : ''}">Videos</a>
+    <a href="#exercises" class="${active === 'exercises' ? 'on' : ''}">Exercises</a></div>`;
+}
+
+function renderExercises(folderId) {
+  const picking = !!S.picking;
+  setTitle(picking ? 'Pick exercises' : 'Library', picking
+    ? '<button class="btn ghost" id="pick-cancel">Cancel</button>'
+    : '<button class="btn secondary" id="pick-start">Build routine</button>');
+  const folders = foldersOf('Workout');
+  const active = folderId && folders.some(f => f.id === folderId) ? folderId : null;
+  const query = (S.exQuery || '').toLowerCase();
+  const matches = S.exercises.filter(x => (!query || x.name.toLowerCase().includes(query)) && (!active || exFolderId(x) === active));
+  const groups = [...folders.map(f => ({ f, list: matches.filter(x => exFolderId(x) === f.id) })),
+    { f: { name: 'Not in a folder', id: null }, list: matches.filter(x => !exFolderId(x) || !folders.some(f => f.id === exFolderId(x))) }]
+    .filter(g => g.list.length);
+  const row = x => {
+    const clip = x.clip_id && byId(S.clips, x.clip_id); const t = clip && thumbFor(clip);
+    const key = 'e:' + x.id;
+    return `<button class="item ex-row ${picking && S.picking.has(key) ? 'picked' : ''}" data-ex="${x.id}" ${picking ? `data-pick="${key}"` : ''}>
+      ${picking ? `<span class="tick-box">${S.picking.has(key) ? '\u2713' : ''}</span>` : ''}
+      <div class="mini ${clip ? '' : 'novid'}">${t ? `<img src="${esc(t)}" alt="">` : clip ? ICON.film : ''}</div>
+      <div class="grow" style="text-align:left"><div class="title">${esc(x.name)}</div>
+        <div class="sub">${esc(exDose(x) || '')}${clip ? `${exDose(x) ? ' \u00b7 ' : ''}\u25B6 video` : ''}</div></div>
+    </button>`;
+  };
+  view.innerHTML = `
+    ${libSwitch('exercises')}
+    <div class="chips folder-chips" style="margin-top:10px">
+      <a class="chip small-chip ${!active ? 'active' : ''}" href="#exercises">All</a>
+      ${folders.map(f => `<a class="chip small-chip ${f.id === active ? 'active' : ''}" href="#exercises/${f.id}">${esc(f.name)}</a>`).join('')}
+      ${picking ? '' : '<button class="chip small-chip" id="manage-folders">Folders\u2026</button>'}
+    </div>
+    <div class="row" style="margin:6px 0 4px"><input class="input grow" id="ex-q" placeholder="Search exercises" value="${esc(S.exQuery || '')}">
+      ${picking ? '' : '<button class="btn" id="new-ex">+ New</button>'}</div>
+    ${picking ? '<p class="muted small" style="margin:6px 2px 0">Tap exercises to add them. You can mix in videos from the Videos tab too.</p>' : ''}
+    ${groups.map(g => `<h2>${esc(g.f.name)} <span class="muted">\u00b7 ${g.list.length}</span></h2>
+      <div class="list">${g.list.map(row).join('')}</div>`).join('') ||
+      `<div class="card empty" style="margin-top:12px"><strong>No exercises found</strong>Tap + New to add one.</div>`}
+    ${picking ? `<div class="pick-bar"><span><b id="pick-count">${S.picking.size}</b> picked</span>
+      <button class="btn accent" id="pick-done" ${S.picking.size ? '' : 'disabled'}>Make routine</button></div>` : ''}`;
+  $('#fab').hidden = true;
+  const qInput = $('#ex-q');
+  qInput.oninput = () => {
+    S.exQuery = qInput.value;
+    clearTimeout(renderExercises._t);
+    renderExercises._t = setTimeout(() => { const pos = qInput.selectionStart; renderExercises(folderId); const n = $('#ex-q'); n.focus(); n.setSelectionRange(pos, pos); }, 200);
+  };
+  const mf = $('#manage-folders'); if (mf) mf.onclick = () => manageFoldersSheet('Workout');
+  const ps = $('#pick-start'); if (ps) ps.onclick = () => { S.picking = new Set(); route(); };
+  const pc = $('#pick-cancel'); if (pc) pc.onclick = () => { S.picking = null; S.pickDay = null; route(); };
+  const ne = $('#new-ex'); if (ne) ne.onclick = () => exerciseSheet(null, null, { folderId: active });
+  view.querySelectorAll('[data-ex]').forEach(b => b.onclick = () => {
+    if (picking) {
+      const k = b.dataset.pick;
+      if (S.picking.has(k)) S.picking.delete(k); else S.picking.add(k);
+      b.classList.toggle('picked', S.picking.has(k));
+      b.querySelector('.tick-box').textContent = S.picking.has(k) ? '\u2713' : '';
+      $('#pick-count').textContent = S.picking.size;
+      $('#pick-done').disabled = !S.picking.size;
+      return;
+    }
+    exerciseSheet(null, byId(S.exercises, b.dataset.ex));
+  });
+  if (picking) $('#pick-done').onclick = () => buildRoutineSheet();
 }
 
 function manageFoldersSheet(cat) {
@@ -414,12 +487,14 @@ function newCategorySheet(after) {
 
 // Build a workout ("routine") from the videos picked in the library.
 function buildRoutineSheet() {
-  const clips = [...S.picking].map(id => byId(S.clips, id)).filter(Boolean);
-  const nEx = clips.reduce((n, c) => n + Math.max(1, S.exercises.filter(e => e.clip_id === c.id).length), 0);
+  const keys = [...S.picking];
+  const clips = keys.filter(k => k.startsWith('c:')).map(k => byId(S.clips, k.slice(2))).filter(Boolean);
+  const loose = keys.filter(k => k.startsWith('e:')).map(k => byId(S.exercises, k.slice(2))).filter(Boolean);
+  const nEx = loose.length + clips.reduce((n, c) => n + Math.max(1, S.exercises.filter(e => e.clip_id === c.id).length), 0);
   const preDays = new Set(S.pickDay != null ? [S.pickDay] : []);
   openSheet(`<h3>Make a routine</h3>
     <form class="stack" id="br">
-      <p class="muted small" style="margin:0">${clips.length} video${clips.length === 1 ? '' : 's'} · ${nEx} exercise${nEx === 1 ? '' : 's'}</p>
+      <p class="muted small" style="margin:0">${nEx} exercise${nEx === 1 ? '' : 's'}${clips.length ? ` (${clips.length} from video${clips.length === 1 ? '' : 's'})` : ''}</p>
       <label class="field">Add to<select class="input" name="workout">
         <option value="__new">New routine</option>
         ${S.workouts.map(w => `<option value="${w.id}">${esc(w.name)}</option>`).join('')}</select></label>
@@ -448,13 +523,15 @@ function buildRoutineSheet() {
           const w = await q(sb.from('workouts').insert({ name }).select().single()); S.workouts.push(w); wid = w.id;
         }
         const exs = [];
-        for (const c of clips) {
+        for (const k of keys) {
+          if (k.startsWith('e:')) { const x = byId(S.exercises, k.slice(2)); if (x && !exs.includes(x)) exs.push(x); continue; }
+          const c = byId(S.clips, k.slice(2)); if (!c) continue;
           let mine = S.exercises.filter(x => x.clip_id === c.id);
           if (!mine.length) {
             const ex = await q(sb.from('exercises').insert({ clip_id: c.id, name: c.title || 'Exercise' }).select().single());
             S.exercises.push(ex); mine = [ex];
           }
-          exs.push(...mine);
+          exs.push(...mine.filter(x => !exs.includes(x)));
         }
         const sets = Math.max(1, num(f.sets.value) || 1), rest = num(f.rest.value) ?? 30;
         let pos = S.items.filter(i => i.workout_id === wid).length;
@@ -533,7 +610,7 @@ function openAddSheet(prefill = {}) {
   if (!title && prefill.text) title = cleanTitle(prefill.text.replace(url, ''), '');
   const cat0 = prefill.category || 'Workout';
   let file = prefill.file || null;
-  openSheet(`<h3>Save a video</h3>
+  openSheet(`<h3>${prefill.attachExercise ? 'Add a video to \u201c' + esc(prefill.title || 'exercise') + '\u201d' : 'Save a video'}</h3>
     <form class="stack" id="add-form">
       <label class="field">Link<input class="input" name="url" type="url" inputmode="url" value="${esc(url)}"
         placeholder="Paste a Facebook, YouTube, Instagram or TikTok link" ${url || file ? '' : 'autofocus'}></label>
@@ -570,7 +647,7 @@ function openAddSheet(prefill = {}) {
         <div class="small muted">${state === 'loading' ? 'Looking up the video\u2026' : `From ${esc(p.platform)}${p.platform === 'other' ? ' (opens the original link)' : ''}`}</div>`;
     };
     const update = async () => {
-      bits.hidden = form.category.value !== 'Workout';
+      bits.hidden = form.category.value !== 'Workout' || !!prefill.attachExercise;
       const raw = findUrl(form.url.value) || '';
       const p = raw ? parseLink(raw) : null;
       if (!p) { drawPreview(null); return; }
@@ -651,9 +728,14 @@ function openAddSheet(prefill = {}) {
           folder_id: form.folder.value && form.folder.value !== '__new' ? form.folder.value : null,
         }).select().single());
         S.clips.unshift(clip);
-        if (clip.category === 'Workout') {
+        const target = prefill.attachExercise && byId(S.exercises, prefill.attachExercise);
+        if (target) {
+          // Adding a video to an existing exercise from the list.
+          await q(sb.from('exercises').update({ clip_id: clip.id, start_sec: p.startHint ?? null }).eq('id', target.id));
+          target.clip_id = clip.id; target.start_sec = p.startHint ?? null;
+        } else if (clip.category === 'Workout') {
           const ex = await q(sb.from('exercises').insert({
-            clip_id: clip.id, name: clip.title || 'Exercise',
+            clip_id: clip.id, name: clip.title || 'Exercise', folder_id: clip.folder_id,
             reps: num(form.reps.value), seconds: num(form.seconds.value), each_side: form.each_side.checked,
             start_sec: p.startHint ?? null,
           }).select().single());
@@ -764,9 +846,11 @@ function recordCardHTML(clip) {
       <div class="record-title">Bring this reel into Shortlist</div>
       <p>Facebook blocks most reels from playing in other apps. Add a screen recording once, and you can trim, loop and play it here.</p>
       <ol>
-        <li>Tap <b>Open in Facebook</b> and let the reel play.</li>
-        <li>Swipe down twice and tap <b>Screen record</b>. Stop it after one full play.</li>
-        <li>Come back here and tap <b>Add recording</b>, or share the recording to Shortlist.</li>
+        <li>Tap <b>Open in Facebook</b>. On the reel, tap <b>\u22EF</b> and look for <b>Save video</b> or <b>Download</b>. If it\u2019s there, use it and skip to step 3.</li>
+        <li>Otherwise, record it: open your phone\u2019s quick settings panel and tap <b>Screen record</b>, play the reel once, then stop the recording.
+          <details><summary>Can\u2019t find Screen record?</summary>
+          Swipe down from the top of the screen, then swipe down again so all the tiles show. Still not there? Tap the <b>pencil / Edit</b> button in that panel and drag <b>Screen record</b> into your tiles. You only need to do this once.</details></li>
+        <li>Come back to Shortlist and tap <b>Add recording</b>, then pick the newest video. Or share the video to Shortlist from your Gallery.</li>
       </ol>
       <div class="record-actions">
         <a class="btn secondary" id="rec-open" href="${esc(clip.url)}" target="_blank" rel="noopener">Open in Facebook</a>
@@ -810,7 +894,7 @@ function editClipSheet(clip) {
     };
     sh.querySelector('#del-clip').onclick = async () => {
       const inUse = S.items.some(i => S.exercises.some(x => x.id === i.exercise_id && x.clip_id === clip.id));
-      if (!(await confirmSheet(inUse ? 'Delete this video? Its exercises will also leave your workouts.' : 'Delete this video?'))) return;
+      if (!(await confirmSheet('Delete this video? Its exercises stay in your list and workouts, just without a video.'))) return;
       await q(sb.from('clips').delete().eq('id', clip.id), 'Deleted');
       if (clip.storage_path) sb.storage.from('videos').remove([clip.storage_path]);
       await loadAll(); location.hash = '#library';
@@ -818,13 +902,23 @@ function editClipSheet(clip) {
   });
 }
 
-function exerciseSheet(clip, ex) {
+function workoutFolderOptions(selected) {
+  return `<option value="">No folder</option>` +
+    foldersOf('Workout').map(f => `<option value="${f.id}" ${f.id === selected ? 'selected' : ''}>${esc(f.name)}</option>`).join('');
+}
+const exFolderId = ex => ex.folder_id || (ex.clip_id && (byId(S.clips, ex.clip_id) || {}).folder_id) || null;
+
+// Edit or create an exercise. clip may be null: exercises don't need a video.
+function exerciseSheet(clip, ex, opts = {}) {
   const isNew = !ex;
-  ex = ex || { name: '', start_sec: null, end_sec: null, reps: null, seconds: null, each_side: false };
-  const canSeek = S.player && S.player.canSeek;
-  openSheet(`<h3>${isNew ? 'Cut an exercise' : 'Edit exercise'}</h3>
+  ex = ex || { name: '', start_sec: null, end_sec: null, reps: null, seconds: null, each_side: false, folder_id: opts.folderId || (clip && clip.folder_id) || null };
+  clip = clip || (ex.clip_id ? byId(S.clips, ex.clip_id) : null);
+  const canSeek = clip && S.player && S.player.canSeek && location.hash === `#clip/${clip.id}`;
+  openSheet(`<h3>${isNew ? (clip ? 'Cut an exercise' : 'New exercise') : 'Edit exercise'}</h3>
     <form class="stack" id="ex-form">
       <label class="field">Exercise name<input class="input" name="name" value="${esc(ex.name)}" required ${isNew ? 'autofocus' : ''}></label>
+      <label class="field">Folder<select class="input" name="folder">${workoutFolderOptions(exFolderId(ex))}</select></label>
+      ${clip ? `
       <p class="small muted" style="margin:0">Start and end of the move in the video (like 0:12). Leave both empty to use the whole video.
         ${canSeek ? 'Or pause the video at the right spot and tap \u201cNow\u201d.' : ''}</p>
       <div class="fields-2">
@@ -834,13 +928,16 @@ function exerciseSheet(clip, ex) {
         <label class="field">End
           <div class="row"><input class="input" name="end" value="${esc(fmtTime(ex.end_sec))}" placeholder="end">
           ${canSeek ? '<button class="btn secondary" type="button" data-now="end">Now</button>' : ''}</div></label>
-      </div>
+      </div>` : ''}
       <div class="fields-2">
         <label class="field">Reps<input class="input" name="reps" type="number" inputmode="numeric" min="0" value="${esc(ex.reps ?? '')}"></label>
         <label class="field">or seconds<input class="input" name="seconds" type="number" inputmode="numeric" min="0" value="${esc(ex.seconds ?? '')}"></label>
       </div>
       <label class="toggle"><input type="checkbox" name="each_side" ${ex.each_side ? 'checked' : ''}> Each side</label>
+      ${!isNew && clip && location.hash !== `#clip/${clip.id}` ? `<a class="btn ghost" href="#clip/${clip.id}">\u25B6 Video: ${esc(clip.title || 'open')}</a>` : ''}
+      ${!isNew && !clip ? '<button class="btn secondary block" type="button" id="ex-add-video">+ Add a video to this exercise</button>' : ''}
       <button class="btn block" type="submit">${isNew ? 'Add exercise' : 'Save'}</button>
+      ${!isNew && !opts.inWorkout ? '<button class="btn secondary block" type="button" id="ex-to-workout">Add to a workout</button>' : ''}
       ${isNew ? '' : '<button class="btn danger block" type="button" id="del-ex">Delete exercise</button>'}
     </form>`, sh => {
     const f = sh.querySelector('#ex-form');
@@ -848,22 +945,36 @@ function exerciseSheet(clip, ex) {
       const t = S.player && S.player.getTime();
       if (t != null) f[b.dataset.now].value = fmtTime(t);
     });
-    f.onsubmit = async e => {
-      e.preventDefault();
-      const start = parseTime(f.start.value), end = parseTime(f.end.value);
-      if (start != null && end != null && end <= start) return toast('End needs to be after start');
+    const collect = () => {
       const row = {
-        name: f.name.value.trim(), start_sec: start, end_sec: end,
+        name: f.name.value.trim(), folder_id: f.folder.value || null,
         reps: num(f.reps.value), seconds: num(f.seconds.value), each_side: f.each_side.checked,
       };
+      if (clip) {
+        row.start_sec = parseTime(f.start.value); row.end_sec = parseTime(f.end.value);
+      }
+      return row;
+    };
+    f.onsubmit = async e => {
+      e.preventDefault();
+      const row = collect();
+      if (row.start_sec != null && row.end_sec != null && row.end_sec <= row.start_sec) return toast('End needs to be after start');
       if (isNew) {
-        S.exercises.push(await q(sb.from('exercises').insert({ ...row, clip_id: clip.id }).select().single()));
+        S.exercises.push(await q(sb.from('exercises').insert({ ...row, clip_id: clip ? clip.id : null }).select().single()));
       } else {
         await q(sb.from('exercises').update(row).eq('id', ex.id));
         Object.assign(ex, row);
       }
       closeSheet(); route(); toast('Saved');
     };
+    const addVid = sh.querySelector('#ex-add-video');
+    if (addVid) addVid.onclick = async () => {
+      const row = collect();
+      await q(sb.from('exercises').update(row).eq('id', ex.id)); Object.assign(ex, row);
+      openAddSheet({ attachExercise: ex.id, title: ex.name, category: 'Workout', folder_id: ex.folder_id });
+    };
+    const tw = sh.querySelector('#ex-to-workout');
+    if (tw) tw.onclick = () => addToWorkoutSheet([ex]);
     const del = sh.querySelector('#del-ex');
     if (del) del.onclick = async () => {
       if (!(await confirmSheet('Delete this exercise? It will also leave any workouts.'))) return;
@@ -1030,20 +1141,23 @@ function itemSheet(it) {
 function pickExercisesSheet(workoutId) {
   const render = filter => {
     const f = filter.toLowerCase();
+    const order = new Map(foldersOf('Workout').map((fo, i) => [fo.id, i]));
+    const fname = x => (byId(S.folders, exFolderId(x)) || {}).name || '';
     return S.exercises
-      .filter(x => !f || x.name.toLowerCase().includes(f))
+      .filter(x => !f || x.name.toLowerCase().includes(f) || fname(x).toLowerCase().includes(f))
+      .sort((a, b) => (order.get(exFolderId(a)) ?? 99) - (order.get(exFolderId(b)) ?? 99) || a.name.localeCompare(b.name))
       .map(x => {
-        const clip = byId(S.clips, x.clip_id); const t = clip && thumbFor(clip);
+        const clip = x.clip_id && byId(S.clips, x.clip_id); const t = clip && thumbFor(clip);
         return `<label class="item" style="cursor:pointer">
           <input type="checkbox" value="${x.id}" style="width:20px;height:20px;accent-color:var(--brand)">
-          <div class="mini">${t ? `<img src="${esc(t)}" alt="">` : ''}</div>
-          <div class="grow"><div class="title">${esc(x.name)}</div><div class="sub">${esc(rangeLabel(x))}${exDose(x) ? ' · ' + esc(exDose(x)) : ''}</div></div>
+          <div class="mini ${clip ? '' : 'novid'}">${t ? `<img src="${esc(t)}" alt="">` : ''}</div>
+          <div class="grow"><div class="title">${esc(x.name)}</div><div class="sub">${esc(fname(x) || 'No folder')}${clip ? ' \u00b7 \u25B6 video' : ''}${exDose(x) ? ' · ' + esc(exDose(x)) : ''}</div></div>
         </label>`;
-      }).join('') || '<p class="muted">No exercises yet. Save a workout video first.</p>';
+      }).join('') || '<p class="muted">No exercises match.</p>';
   };
   openSheet(`<h3>Add exercises</h3>
     <div class="stack">
-      <input class="input" id="pick-q" placeholder="Search exercises">
+      <input class="input" id="pick-q" placeholder="Search exercises or a muscle group, e.g. core">
       <div class="list" id="pick-list">${render('')}</div>
       <button class="btn block" id="pick-add">Add selected</button>
     </div>`, sh => {
@@ -1072,7 +1186,7 @@ function renderWeek() {
       <div class="row spread"><span class="day-name">${d}${i === t ? ' · today' : ''}</span>
         ${S.workouts.length ? `<select class="input" data-add-day="${i}" style="width:auto;min-height:36px;padding:4px 10px;font-size:14px">
           <option value="">+ Add</option>${S.workouts.map(w => `<option value="${w.id}">${esc(w.name)}</option>`).join('')}
-          <option value="__lib">Build from library\u2026</option></select>` : `<button class="btn ghost" data-lib-day="${i}">+ Build from library</button>`}
+          <option value="__lib">Pick exercises\u2026</option></select>` : `<button class="btn ghost" data-lib-day="${i}">+ Pick exercises</button>`}
       </div>
       <div>${rows.map(s => {
         const w = byId(S.workouts, s.workout_id);
@@ -1097,7 +1211,7 @@ function renderWeek() {
 }
 
 function startPick(day) {
-  location.hash = '#library/Workout';
+  location.hash = '#exercises';
   setTimeout(() => { S.picking = new Set(); S.pickDay = day; route(); }, 0);
 }
 
@@ -1172,8 +1286,13 @@ async function renderPlay(id) {
     if (P.clipKey !== key) {
       P.clipKey = key;
       stopPlayer();
-      const clip = byId(S.clips, st.ex.clip_id);
-      S.player = mountPlayer($('#player'), clip, { start: st.ex.start_sec ?? 0, end: st.ex.end_sec, loop: true, autoplay: true, muted: P.muted, noEmbed: clip.platform === 'facebook' });
+      const clip = st.ex.clip_id && byId(S.clips, st.ex.clip_id);
+      const box = $('#player');
+      box.classList.toggle('novideo', !clip);
+      if (!clip) {
+        box.innerHTML = `<div class="novideo-card"><div class="nv-name">${esc(st.ex.name)}</div>
+          ${st.ex.notes ? `<div class="nv-notes">${esc(st.ex.notes)}</div>` : '<div class="nv-notes">No video for this one. Add one any time from the exercise list.</div>'}</div>`;
+      } else S.player = mountPlayer(box, clip, { start: st.ex.start_sec ?? 0, end: st.ex.end_sec, loop: true, autoplay: true, muted: P.muted, noEmbed: clip.platform === 'facebook' });
     }
     els.name.textContent = st.ex.name;
     if (st.kind === 'rest') {
