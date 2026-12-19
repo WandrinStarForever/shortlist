@@ -274,6 +274,7 @@ function renderHome() {
   setTitle(hello, `<button class="icon-btn" id="settings" aria-label="Settings">${HOME_ICONS.gear}</button>`);
   $('#settings').onclick = settingsSheet;
   const d = todayIdx();
+  const resume = loadPlayState();
   const date = new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
   const planned = S.schedule.filter(s => s.day_of_week === d).map(s => byId(S.workouts, s.workout_id)).filter(Boolean);
   const weekStart = new Date(); weekStart.setHours(0, 0, 0, 0); weekStart.setDate(weekStart.getDate() - todayIdx());
@@ -286,14 +287,34 @@ function renderHome() {
       <span class="mt-icon">${HOME_ICONS[icon]}</span><span class="mt-title">${title}</span><span class="mt-sub">${sub}</span></${href ? 'a' : 'button'}>`;
   view.innerHTML = `
     <p class="muted" style="margin:0 2px 12px">${esc(date)}</p>
+    ${(() => {
+      const r = resume;
+      const rw = r && byId(S.workouts, r.wid);
+      if (!rw) return '';
+      return `<section class="hero resume"><div class="hero-label">Unfinished workout</div>
+        <div class="hero-row"><div class="grow"><div class="hero-title">${esc(rw.name)}</div>
+          <div class="hero-sub">Step ${r.i + 1} of ${r.total} \u00b7 ${Object.keys(r.logged || {}).length} sets logged</div></div>
+          <a class="btn accent" href="#play/${rw.id}">${ICON.play} Resume</a></div>
+        <button class="btn ghost hero-ghost small" id="discard-resume" style="margin-top:6px;padding:0">Start over instead</button></section>`;
+    })()}
     <section class="hero">
       <div class="hero-label">Today\u2019s plan</div>
       ${planned.length ? planned.map(w => {
         const st = workoutStats(w);
+        const todayKey = dayKey(Date.now());
+        const doneSets = S.logs.filter(l => l.workout_id === w.id && dayKey(l.performed_at) === todayKey).length;
+        const inProgress = resume && resume.wid === w.id;
+        if (doneSets && !inProgress) {
+          return `<div class="hero-row done"><div class="grow"><div class="hero-title">\u2713 ${esc(w.name)}</div>
+            <div class="hero-sub">Done today \u00b7 ${doneSets} set${doneSets === 1 ? '' : 's'} logged</div></div>
+            <a class="btn secondary hero-done-btn" href="#history">View</a></div>
+            <a class="hero-again" href="#play/${w.id}">Do it again</a>`;
+        }
+        if (inProgress) return '';
         return `<div class="hero-row"><div class="grow"><div class="hero-title">${esc(w.name)}</div>
           <div class="hero-sub">${st.count} exercise${st.count === 1 ? '' : 's'} \u00b7 about ${st.mins} min</div></div>
           ${st.count ? `<a class="btn accent" href="#play/${w.id}">${ICON.play} Start</a>` : `<a class="btn secondary" href="#workout/${w.id}">Add exercises</a>`}</div>`;
-      }).join('') : `<div class="hero-title">Nothing planned today</div>
+      }).join('') || '<div class="hero-sub">Finish your unfinished workout above.</div>' : `<div class="hero-title">Nothing planned today</div>
         <div class="hero-sub">Pick a routine to do now, or plan your week.</div>
         <div class="row" style="margin-top:12px;gap:8px;flex-wrap:wrap">
           ${S.workouts.length ? '<a class="btn accent" href="#workouts">Choose a routine</a>' : '<a class="btn accent" href="#exercises">Build a routine</a>'}
@@ -313,6 +334,8 @@ function renderHome() {
       ${tile('#library/Recipes', 'recipes', 'Recipes', `${recipes} saved`)}
       ${tile(null, 'add', 'Save a video', 'Paste or share a link', 'home-add')}
     </div>`;
+  view.querySelectorAll('.hero-again').forEach(a => a.addEventListener('click', clearPlayState));
+  const dr = $('#discard-resume'); if (dr) dr.onclick = () => { clearPlayState(); renderHome(); };
   $('#home-log').onclick = () => chooseExerciseSheet('Log a set', x => (location.hash = `#log/${x.id}`));
   $('#home-add').onclick = () => openAddSheet();
 }
@@ -1519,9 +1542,22 @@ function buildSteps(workoutId) {
   return steps;
 }
 
+// Workout progress survives leaving the app (e.g. to watch a reel).
+const PLAY_KEY = 'playState';
+function loadPlayState(wid) {
+  try {
+    const s = JSON.parse(localStorage.getItem(PLAY_KEY) || 'null');
+    if (!s || Date.now() - s.ts > 6 * 3600e3) return null;
+    return !wid || s.wid === wid ? s : null;
+  } catch { return null; }
+}
+const savePlayState = st => localStorage.setItem(PLAY_KEY, JSON.stringify({ ...st, ts: Date.now() }));
+const clearPlayState = () => localStorage.removeItem(PLAY_KEY);
+
 function stopPlayMode() {
   if (!S.play) return;
   clearInterval(S.play.timer);
+  if (S.play.cleanup) S.play.cleanup();
   if (S.play.wake) { try { S.play.wake.release(); } catch {} }
   S.play = null;
 }
@@ -1532,7 +1568,8 @@ async function renderPlay(id) {
   const steps = buildSteps(id);
   if (!steps.length) { location.hash = `#workout/${id}`; return; }
   setTitle(w.name, `<button class="icon-btn" id="mute" aria-label="Sound">${ICON.mute}</button>
-    <a class="icon-btn" href="#workout/${id}" aria-label="Exit">${ICON.x}</a>`);
+    <a class="icon-btn" href="#workout/${id}" id="exit-play" aria-label="Exit">${ICON.x}</a>`);
+  $('#exit-play').onclick = () => clearPlayState();
   view.innerHTML = `
     <div class="play-wrap">
       <div class="progress"><i id="prog"></i></div>
@@ -1549,6 +1586,12 @@ async function renderPlay(id) {
     </div>`;
   const P = S.play = { steps, i: 0, left: 0, running: false, timer: null, muted: true, clipKey: null, wake: null,
     startTs: Date.now(), logged: {}, sessionLast: {} };
+  const resumed = loadPlayState(id);
+  if (resumed && resumed.i > 0 && resumed.i < steps.length) {
+    P.i = resumed.i; P.logged = resumed.logged || {}; P.startTs = resumed.startTs || P.startTs;
+    for (const l of Object.values(P.logged)) P.sessionLast[l.exercise_id] = l;
+    setTimeout(() => toast('Picked up where you left off'), 300);
+  }
   try { if ('wakeLock' in navigator) P.wake = await navigator.wakeLock.request('screen'); } catch {}
 
   const els = { big: $('#big'), main: $('#main'), name: $('#ex-name'), sub: $('#ex-sub'), prog: $('#prog'), up: $('#upnext'), log: $('#logrow') };
@@ -1581,6 +1624,7 @@ async function renderPlay(id) {
     try {
       const saved = await saveLog(row, P.logged[idx] && P.logged[idx].id);
       P.logged[idx] = saved; P.sessionLast[st.ex.id] = saved;
+      savePlayState({ wid: id, name: w.name, i: P.i, total: steps.length, logged: P.logged, startTs: P.startTs });
     } catch {}
   };
   $('#mute').onclick = () => {
@@ -1591,6 +1635,7 @@ async function renderPlay(id) {
   const show = () => {
     const st = steps[P.i];
     els.prog.style.width = `${(P.i / steps.length) * 100}%`;
+    savePlayState({ wid: id, name: w.name, i: P.i, total: steps.length, logged: P.logged, startTs: P.startTs });
     const key = st.ex.id;
     if (P.clipKey !== key) {
       P.clipKey = key;
@@ -1620,7 +1665,7 @@ async function renderPlay(id) {
         els.main.textContent = 'Start';
       } else {
         P.running = false;
-        els.big.textContent = st.reps ? `${st.reps} reps` : 'Go';
+        els.big.textContent = st.reps ? `${st.reps} rep${st.reps === 1 ? '' : 's'}` : 'Go';
         els.main.textContent = 'Done';
       }
     }
@@ -1636,6 +1681,7 @@ async function renderPlay(id) {
   };
   const finish = () => {
     const nLogged = Object.keys(P.logged).length;
+    clearPlayState();
     stopPlayer(); stopPlayMode();
     beep(660, 150); setTimeout(() => beep(990, 260), 180);
     view.innerHTML = `<div class="card empty" style="background:#13201f;color:#f2f5f4;margin-top:10vh">
@@ -1655,6 +1701,16 @@ async function renderPlay(id) {
   };
   $('#prev').onclick = () => go(-1);
   $('#next').onclick = () => go(1);
+  const pauseForAway = () => {
+    if (!P.running) return;
+    P.running = false;
+    const st = steps[P.i];
+    if (st && st.kind === 'work' && st.seconds) els.main.textContent = 'Resume';
+  };
+  view.addEventListener('click', e => { if (e.target.closest('[data-external]')) { pauseForAway(); toast('Workout paused. Swipe back to return.'); } });
+  const onHide = () => { if (document.hidden && S.play === P) pauseForAway(); };
+  document.addEventListener('visibilitychange', onHide);
+  P.cleanup = () => document.removeEventListener('visibilitychange', onHide);
   P.timer = setInterval(() => {
     if (!P.running) return;
     P.left -= 1;

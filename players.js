@@ -116,7 +116,7 @@ export function mountPlayer(container, clip, opts = {}) {
   container.classList.toggle('landscape', clip.platform === 'youtube' && !isVertical(clip));
   if (clip.storage_path && opts.resolveFile) return filePlayer(container, clip, opts);
   if (clip.platform === 'facebook' && opts.noEmbed) {
-    return iframePlayer(container, null, clip, 'Facebook won\u2019t play this reel here. Add a screen recording on its video page to loop it in workouts.');
+    return iframePlayer(container, null, clip, 'Facebook won\u2019t play this reel inside the app. Watch it, then come back. Your workout waits here. (Add a screen recording on its video page to loop it here.)');
   }
   switch (clip.platform) {
     case 'youtube': return youtubePlayer(container, clip, opts);
@@ -282,6 +282,17 @@ function iframePlayer(container, src, clip, msg) {
   return { canSeek: false, getTime: () => null, seekTo() {}, play() {}, pause() {}, setMuted() {}, destroy() {} };
 }
 
+// On Android, a facebook.com link opens the Facebook app, whose Back button often
+// lands in the Facebook feed. Opening it in Chrome instead means Back closes the
+// tab and returns to Shortlist.
+export function chromeHref(url) {
+  try {
+    if (!/Android/i.test(navigator.userAgent) || !/^https:\/\//.test(url)) return url;
+    const u = new URL(url);
+    return `intent://${u.host}${u.pathname}${u.search}#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=${encodeURIComponent(url)};end`;
+  } catch { return url; }
+}
+
 function openLink(clip, msg) {
   const d = document.createElement('div');
   d.className = 'player-fallback';
@@ -291,8 +302,21 @@ function openLink(clip, msg) {
   const inner = document.createElement('div');
   const p = document.createElement('p'); p.textContent = msg;
   const a = document.createElement('a');
-  a.className = 'btn accent'; a.href = clip.url; a.target = '_blank'; a.rel = 'noopener';
-  a.textContent = clip.platform === 'facebook' ? 'Watch in Facebook' : 'Open original';
-  inner.append(p, a); d.appendChild(inner);
+  a.className = 'btn accent'; a.target = '_blank'; a.rel = 'noopener';
+  a.dataset.external = '1';
+  const android = /Android/i.test(navigator.userAgent);
+  a.href = clip.platform === 'facebook' ? chromeHref(clip.url) : clip.url;
+  a.textContent = clip.platform === 'facebook' ? (android ? 'Watch in Chrome' : 'Watch on Facebook') : 'Open original';
+  inner.append(p, a);
+  if (clip.platform === 'facebook') {
+    const hint = document.createElement('div');
+    hint.className = 'fallback-hint';
+    hint.textContent = android ? 'Swipe back when you\u2019re done to return here.' : '';
+    const app = document.createElement('a');
+    app.href = clip.url; app.target = '_blank'; app.rel = 'noopener'; app.dataset.external = '1';
+    app.className = 'fallback-alt'; app.textContent = 'Open the Facebook app instead';
+    inner.append(hint, app);
+  }
+  d.appendChild(inner);
   return d;
 }

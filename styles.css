@@ -324,3 +324,17 @@ body.playing .player { max-height: 52vh; }
 .logrow .st-btn { background: rgba(255,255,255,.1); color: #fff; width: 44px; }
 .logrow .st-input { background: rgba(255,255,255,.08); color: #fff; border-color: transparent; }
 .logrow-note { grid-column: 1 / -1; text-align: center; color: #a9b7b4; font-size: 13px; font-weight: 600; }
+
+/* Play mode: keep the controls on screen */
+body.playing .player { max-height: 40vh; }
+body.playing .big-num { font-size: 52px; }
+body.playing .play-controls {
+  position: sticky; bottom: 0; z-index: 5; margin: 0 -16px; padding: 12px 16px calc(12px + var(--safe-b));
+  background: linear-gradient(rgba(11,18,19,0), #0b1213 28%);
+}
+.fallback-hint { margin-top: 10px; font-size: 13px; color: #cfe3df; }
+.fallback-alt { display: inline-block; margin-top: 8px; color: #fff; font-size: 13px; text-decoration: underline; }
+.hero.resume { background: linear-gradient(135deg, #5a3d07, #2b2005); margin-bottom: 12px; }
+.hero-row.done .hero-title { color: #b9f0c8; }
+.hero .hero-done-btn { background: rgba(255,255,255,.14); color: #fff; }
+.hero-again { display: inline-block; margin-top: 8px; color: #cfe3df; font-size: 13px; font-weight: 700; }
