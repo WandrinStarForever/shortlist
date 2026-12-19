@@ -347,3 +347,5 @@ body.playing .play-controls {
 .target-seg button { flex: 1; }
 .radio-row { cursor: pointer; }
 .radio-row input { width: 20px; height: 20px; accent-color: var(--brand); flex: none; }
+.equip-chips { margin-top: 2px; }
+.equip-chips .chip { font-size: 12px; padding: 5px 10px; }

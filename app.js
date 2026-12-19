@@ -367,7 +367,7 @@ function chooseExerciseSheet(title, pick) {
     const f = q0.toLowerCase();
     const fname = x => (byId(S.folders, exFolderId(x)) || {}).name || '';
     const recent = [...new Set(S.logs.map(l => l.exercise_id))].slice(0, 6).map(id => byId(S.exercises, id)).filter(Boolean);
-    const all = S.exercises.filter(x => !f || x.name.toLowerCase().includes(f) || fname(x).toLowerCase().includes(f))
+    const all = S.exercises.filter(x => !f || x.name.toLowerCase().includes(f) || fname(x).toLowerCase().includes(f) || (x.equipment || '').toLowerCase().includes(f))
       .sort((a, b) => a.name.localeCompare(b.name));
     const row = x => `<button class="item ex-row" data-pickex="${x.id}"><div class="grow" style="text-align:left">
       <div class="title">${esc(x.name)}</div><div class="sub">${esc(fname(x) || 'No folder')}</div></div></button>`;
@@ -668,7 +668,10 @@ function renderExercises(folderId) {
   const folders = foldersOf('Workout');
   const active = folderId && folders.some(f => f.id === folderId) ? folderId : null;
   const query = (S.exQuery || '').toLowerCase();
-  const matches = S.exercises.filter(x => (!query || x.name.toLowerCase().includes(query)) && (!active || exFolderId(x) === active));
+  const eq = S.exEquip || '';
+  const matches = S.exercises.filter(x => (!query || x.name.toLowerCase().includes(query)) && (!active || exFolderId(x) === active)
+    && (!eq || x.equipment === eq));
+  const usedEquip = EQUIPMENT.filter(e => S.exercises.some(x => x.equipment === e));
   const groups = [...folders.map(f => ({ f, list: matches.filter(x => exFolderId(x) === f.id) })),
     { f: { name: 'Not in a folder', id: null }, list: matches.filter(x => !exFolderId(x) || !folders.some(f => f.id === exFolderId(x))) }]
     .filter(g => g.list.length);
@@ -679,7 +682,7 @@ function renderExercises(folderId) {
       ${picking ? `<span class="tick-box">${S.picking.has(key) ? '\u2713' : ''}</span>` : ''}
       <div class="mini ${clip ? '' : 'novid'}">${t ? `<img src="${esc(t)}" alt="">` : clip ? ICON.film : ''}</div>
       <div class="grow" style="text-align:left"><div class="title">${esc(x.name)}</div>
-        <div class="sub">${esc(exDose(x) || '')}${clip ? `${exDose(x) ? ' \u00b7 ' : ''}\u25B6 video` : ''}</div></div>
+        <div class="sub">${esc([x.equipment, exDose(x)].filter(Boolean).join(' \u00b7 '))}${clip ? `${x.equipment || exDose(x) ? ' \u00b7 ' : ''}\u25B6 video` : ''}</div></div>
     </button>`;
   };
   view.innerHTML = `
@@ -688,6 +691,10 @@ function renderExercises(folderId) {
       <a class="chip small-chip ${!active ? 'active' : ''}" href="#exercises">All</a>
       ${folders.map(f => `<a class="chip small-chip ${f.id === active ? 'active' : ''}" href="#exercises/${f.id}">${esc(f.name)}</a>`).join('')}
       ${picking ? '' : '<button class="chip small-chip" id="manage-folders">Folders\u2026</button>'}
+    </div>
+    <div class="chips equip-chips">
+      <button class="chip small-chip ${!eq ? 'active' : ''}" data-eq="">Any equipment</button>
+      ${usedEquip.map(e => `<button class="chip small-chip ${eq === e ? 'active' : ''}" data-eq="${esc(e)}">${esc(e)}</button>`).join('')}
     </div>
     <div class="row" style="margin:6px 0 4px"><input class="input grow" id="ex-q" placeholder="Search exercises" value="${esc(S.exQuery || '')}">
       ${picking ? '' : '<button class="btn" id="new-ex">+ New</button>'}</div>
@@ -704,10 +711,11 @@ function renderExercises(folderId) {
     clearTimeout(renderExercises._t);
     renderExercises._t = setTimeout(() => { const pos = qInput.selectionStart; renderExercises(folderId); const n = $('#ex-q'); n.focus(); n.setSelectionRange(pos, pos); }, 200);
   };
+  view.querySelectorAll('[data-eq]').forEach(b => b.onclick = () => { S.exEquip = b.dataset.eq; renderExercises(folderId); });
   const mf = $('#manage-folders'); if (mf) mf.onclick = () => manageFoldersSheet('Workout');
   const ps = $('#pick-start'); if (ps) ps.onclick = () => { S.picking = new Set(); route(); };
   const pc = $('#pick-cancel'); if (pc) pc.onclick = () => { S.picking = null; S.pickDay = null; route(); };
-  const ne = $('#new-ex'); if (ne) ne.onclick = () => exerciseSheet(null, null, { folderId: active });
+  const ne = $('#new-ex'); if (ne) ne.onclick = () => exerciseSheet(null, null, { folderId: active, equipment: eq || null });
   view.querySelectorAll('[data-ex]').forEach(b => b.onclick = () => {
     if (picking) {
       const k = b.dataset.pick;
@@ -1227,6 +1235,10 @@ function editClipSheet(clip) {
   });
 }
 
+const EQUIPMENT = ['Bodyweight', 'Resistance band', 'Dumbbell', 'Barbell', 'Kettlebell', 'Machine', 'Cable Machine', 'Suspension Straps'];
+function equipmentOptions(selected) {
+  return `<option value="">Not set</option>` + EQUIPMENT.map(e => `<option ${e === selected ? 'selected' : ''}>${e}</option>`).join('');
+}
 function workoutFolderOptions(selected) {
   return `<option value="">No folder</option>` +
     foldersOf('Workout').map(f => `<option value="${f.id}" ${f.id === selected ? 'selected' : ''}>${esc(f.name)}</option>`).join('');
@@ -1236,13 +1248,16 @@ const exFolderId = ex => ex.folder_id || (ex.clip_id && (byId(S.clips, ex.clip_i
 // Edit or create an exercise. clip may be null: exercises don't need a video.
 function exerciseSheet(clip, ex, opts = {}) {
   const isNew = !ex;
-  ex = ex || { name: '', start_sec: null, end_sec: null, reps: null, seconds: null, each_side: false, folder_id: opts.folderId || (clip && clip.folder_id) || null };
+  ex = ex || { name: '', start_sec: null, end_sec: null, reps: null, seconds: null, each_side: false, folder_id: opts.folderId || (clip && clip.folder_id) || null, equipment: opts.equipment || null };
   clip = clip || (ex.clip_id ? byId(S.clips, ex.clip_id) : null);
   const canSeek = clip && S.player && S.player.canSeek && location.hash === `#clip/${clip.id}`;
   openSheet(`<h3>${isNew ? (clip ? 'Cut an exercise' : 'New exercise') : 'Edit exercise'}</h3>
     <form class="stack" id="ex-form">
       <label class="field">Exercise name<input class="input" name="name" value="${esc(ex.name)}" required ${isNew ? 'autofocus' : ''}></label>
-      <label class="field">Folder<select class="input" name="folder">${workoutFolderOptions(exFolderId(ex))}</select></label>
+      <div class="fields-2">
+        <label class="field">Muscle group<select class="input" name="folder">${workoutFolderOptions(exFolderId(ex))}</select></label>
+        <label class="field">Equipment<select class="input" name="equipment">${equipmentOptions(ex.equipment)}</select></label>
+      </div>
       ${clip ? `
       <p class="small muted" style="margin:0">Start and end of the move in the video (like 0:12). Leave both empty to use the whole video.
         ${canSeek ? 'Or pause the video at the right spot and tap \u201cNow\u201d.' : ''}</p>
@@ -1273,7 +1288,7 @@ function exerciseSheet(clip, ex, opts = {}) {
     });
     const collect = () => {
       const row = {
-        name: f.name.value.trim(), folder_id: f.folder.value || null,
+        name: f.name.value.trim(), folder_id: f.folder.value || null, equipment: f.equipment.value || null,
         reps: num(f.reps.value), seconds: num(f.seconds.value), each_side: f.each_side.checked,
       };
       if (clip) {
