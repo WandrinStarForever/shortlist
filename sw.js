@@ -1,7 +1,7 @@
 // Network first for the app's own files, so updates show up right away;
 // falls back to the cached copy when offline. Also receives shares from
 // other apps (links and video files) through the Android share sheet.
-const CACHE = 'shortlist-v3';
+const CACHE = 'shortlist-v4';
 const SHELL = ['./', './index.html', './styles.css', './app.js', './players.js', './media.js', './config.js', './manifest.webmanifest', './icons/icon-192.png'];
 
 self.addEventListener('install', e => {
@@ -41,8 +41,9 @@ self.addEventListener('fetch', e => {
     return;
   }
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
+  // Always revalidate with the server so a new version shows up on next open.
   e.respondWith(
-    fetch(e.request).then(res => {
+    fetch(e.request.url, { cache: 'no-cache', credentials: 'same-origin' }).then(res => {
       const copy = res.clone();
       caches.open(CACHE).then(c => c.put(e.request, copy));
       return res;
