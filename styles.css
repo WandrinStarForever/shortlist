@@ -338,3 +338,12 @@ body.playing .play-controls {
 .hero-row.done .hero-title { color: #b9f0c8; }
 .hero .hero-done-btn { background: rgba(255,255,255,.14); color: #fff; }
 .hero-again { display: inline-block; margin-top: 8px; color: #cfe3df; font-size: 13px; font-weight: 700; }
+
+/* Sheets never wider than the screen */
+.sheet { width: 100%; overflow-x: hidden; }
+.stack > *, .fields-2 > *, .fields-3 > *, .field, .row > * { min-width: 0; }
+.sheet .chips { max-width: 100%; }
+.target-seg { display: flex; }
+.target-seg button { flex: 1; }
+.radio-row { cursor: pointer; }
+.radio-row input { width: 20px; height: 20px; accent-color: var(--brand); flex: none; }

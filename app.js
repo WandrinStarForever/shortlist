@@ -89,6 +89,10 @@ function openSheet(html, onMount) {
   const sheet = $('#sheet');
   sheet.innerHTML = html;
   sheet.hidden = false; $('#sheet-backdrop').hidden = false;
+  sheet.onfocusin = e => {
+    if (!e.target.matches('input:not([type=checkbox]):not([type=radio]), textarea')) return;
+    setTimeout(() => e.target.scrollIntoView({ block: 'center', behavior: 'smooth' }), 350);
+  };
   onMount && onMount(sheet);
   const first = sheet.querySelector('[autofocus]');
   first && setTimeout(() => first.focus(), 60);
@@ -783,6 +787,32 @@ function newCategorySheet(after) {
   });
 }
 
+// "New routine" or "Add to existing", as two buttons instead of a dropdown
+// (a dropdown right above the name box kept catching taps on phones).
+function routineTargetHTML() {
+  const any = S.workouts.length > 0;
+  return `<input type="hidden" name="workout" value="__new">
+    ${any ? `<div class="seg target-seg"><button type="button" data-target="new">New routine</button>
+      <button type="button" data-target="existing">Add to existing</button></div>` : ''}
+    <label class="field" data-show="new">Routine name
+      <input class="input" name="newname" placeholder="e.g. Monday core" autocomplete="off" enterkeyhint="done"></label>
+    ${any ? `<div class="list" data-show="existing">${S.workouts.map((w, i) => `<label class="item radio-row">
+      <input type="radio" name="existing" value="${w.id}" ${i === 0 ? 'checked' : ''}><span class="title">${esc(w.name)}</span></label>`).join('')}</div>` : ''}`;
+}
+function wireRoutineTarget(f, mode) {
+  const sh = f;
+  const set = m => {
+    if (!S.workouts.length) m = 'new';
+    sh.querySelectorAll('[data-target]').forEach(b => b.classList.toggle('on', b.dataset.target === m));
+    sh.querySelectorAll('[data-show]').forEach(el => (el.hidden = el.dataset.show !== m));
+    const picked = sh.querySelector('[name=existing]:checked');
+    f.workout.value = m === 'new' ? '__new' : (picked ? picked.value : '__new');
+  };
+  sh.querySelectorAll('[data-target]').forEach(b => b.onclick = () => set(b.dataset.target));
+  sh.querySelectorAll('[name=existing]').forEach(r => r.onchange = () => (f.workout.value = r.value));
+  set(mode);
+}
+
 // Build a workout ("routine") from the videos picked in the library.
 function buildRoutineSheet() {
   const keys = [...S.picking];
@@ -793,10 +823,7 @@ function buildRoutineSheet() {
   openSheet(`<h3>Make a routine</h3>
     <form class="stack" id="br">
       <p class="muted small" style="margin:0">${nEx} exercise${nEx === 1 ? '' : 's'}${clips.length ? ` (${clips.length} from video${clips.length === 1 ? '' : 's'})` : ''}</p>
-      <label class="field">Add to<select class="input" name="workout">
-        <option value="__new">New routine</option>
-        ${S.workouts.map(w => `<option value="${w.id}">${esc(w.name)}</option>`).join('')}</select></label>
-      <input class="input" name="newname" placeholder="Routine name, e.g. Monday core" autofocus>
+      ${routineTargetHTML()}
       <div class="fields-2">
         <label class="field">Sets<input class="input" name="sets" type="number" inputmode="numeric" min="1" value="3"></label>
         <label class="field">Rest between sets (s)<input class="input" name="rest" type="number" inputmode="numeric" min="0" value="30"></label>
@@ -807,7 +834,7 @@ function buildRoutineSheet() {
     </form>`, sh => {
     const f = sh.querySelector('#br');
     const days = new Set(preDays);
-    f.workout.onchange = () => (f.newname.hidden = f.workout.value !== '__new');
+    wireRoutineTarget(f, 'new');
     sh.querySelectorAll('[data-d]').forEach(b => b.onclick = () => {
       const d = Number(b.dataset.d); days.has(d) ? days.delete(d) : days.add(d); b.classList.toggle('active');
     });
@@ -1284,29 +1311,25 @@ function exerciseSheet(clip, ex, opts = {}) {
 }
 
 function addToWorkoutSheet(exs) {
-  openSheet(`<h3>Add to a workout</h3>
+  openSheet(`<h3>Add to a routine</h3>
     <form class="stack" id="atw">
       ${exs.length > 1 ? `<div class="stack">${exs.map(x => `<label class="toggle"><input type="checkbox" name="ex" value="${x.id}" checked> ${esc(x.name)}</label>`).join('')}</div>` : ''}
-      <label class="field">Workout<select class="input" name="workout">
-        ${S.workouts.map(w => `<option value="${w.id}">${esc(w.name)}</option>`).join('')}
-        <option value="__new">+ New workout…</option></select></label>
-      <input class="input" name="newname" placeholder="New workout name" ${S.workouts.length ? 'hidden' : ''}>
+      ${routineTargetHTML()}
       <button class="btn block" type="submit">Add</button>
     </form>`, sh => {
     const f = sh.querySelector('#atw');
-    if (!S.workouts.length) f.workout.value = '__new';
-    f.workout.onchange = () => (f.newname.hidden = f.workout.value !== '__new');
+    wireRoutineTarget(f, 'existing');
     f.onsubmit = async e => {
       e.preventDefault();
       let wid = f.workout.value;
       if (wid === '__new') {
-        const name = f.newname.value.trim(); if (!name) return toast('Give the workout a name');
+        const name = f.newname.value.trim(); if (!name) return toast('Give the routine a name');
         const w = await q(sb.from('workouts').insert({ name }).select().single());
         S.workouts.push(w); wid = w.id;
       }
       const chosen = exs.length > 1 ? [...f.querySelectorAll('[name=ex]:checked')].map(i => byId(S.exercises, i.value)) : exs;
       await addItems(wid, chosen);
-      closeSheet(); toast('Added to workout');
+      closeSheet(); toast('Added to routine');
     };
   });
 }
