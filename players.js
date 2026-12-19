@@ -1,0 +1,253 @@
+// Link parsing and embedded players for each platform.
+// Every player returns the same small interface:
+//   { getTime(): number|null, seekTo(sec), play(), pause(), setMuted(bool), destroy(), canSeek: bool }
+
+export function findUrl(text) {
+  if (!text) return null;
+  const m = String(text).match(/https?:\/\/[^\s<>"']+/i);
+  return m ? m[0].replace(/[),.;!]+$/, '') : null;
+}
+
+export function parseLink(raw) {
+  let url;
+  try { url = new URL(raw.trim()); } catch { return null; }
+  const host = url.hostname.replace(/^www\.|^m\.|^mobile\.|^web\./, '');
+  const path = url.pathname;
+
+  if (host === 'youtu.be') {
+    return yt(path.split('/')[1], url);
+  }
+  if (host.endsWith('youtube.com') || host === 'youtube-nocookie.com') {
+    const v = url.searchParams.get('v');
+    if (v) return yt(v, url);
+    const m = path.match(/^\/(shorts|embed|live|v)\/([\w-]{6,})/);
+    if (m) return yt(m[2], url, m[1] === 'shorts');
+  }
+  if (host === 'facebook.com' || host === 'fb.watch' || host.endsWith('.facebook.com')) {
+    let href = url.href;
+    let id = url.searchParams.get('v');
+    const reel = path.match(/^\/reel\/(\d+)/);
+    if (reel) id = reel[1];
+    const vid = path.match(/\/videos\/(?:[^/]+\/)?(\d+)/);
+    if (vid) id = vid[1];
+    if (id) href = `https://www.facebook.com/watch/?v=${id}`;
+    return { platform: 'facebook', videoId: id || null, url: raw.trim(), embedUrl: href, vertical: true };
+  }
+  if (host.endsWith('instagram.com')) {
+    const m = path.match(/^\/(reel|reels|p|tv)\/([\w-]+)/);
+    return { platform: 'instagram', videoId: m ? m[2] : null, url: raw.trim(), vertical: true };
+  }
+  if (host.endsWith('tiktok.com')) {
+    const m = path.match(/\/video\/(\d+)/);
+    return { platform: 'tiktok', videoId: m ? m[1] : null, url: raw.trim(), vertical: true };
+  }
+  return { platform: 'other', videoId: null, url: raw.trim(), vertical: false };
+}
+
+function yt(id, url, shorts = false) {
+  if (!id) return null;
+  id = id.slice(0, 11);
+  const t = url.searchParams.get('t') || url.searchParams.get('start');
+  return {
+    platform: 'youtube', videoId: id, url: url.href, shorts,
+    vertical: shorts,
+    startHint: t ? parseTime(t) : null,
+    thumbnail: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
+  };
+}
+
+export function parseTime(v) {
+  if (v == null || v === '') return null;
+  if (typeof v === 'number') return v;
+  const s = String(v).trim();
+  if (/^\d+(\.\d+)?$/.test(s)) return Number(s);
+  const hms = s.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/);
+  if (hms && (hms[1] || hms[2] || hms[3])) return (+hms[1] || 0) * 3600 + (+hms[2] || 0) * 60 + (+hms[3] || 0);
+  const parts = s.split(':').map(Number);
+  if (parts.every(n => !isNaN(n))) return parts.reduce((a, n) => a * 60 + n, 0);
+  return null;
+}
+
+export function fmtTime(sec) {
+  if (sec == null || isNaN(sec)) return '';
+  sec = Math.max(0, Math.round(sec * 10) / 10);
+  const m = Math.floor(sec / 60);
+  const s = sec - m * 60;
+  const ss = Number.isInteger(s) ? String(s).padStart(2, '0') : s.toFixed(1).padStart(4, '0');
+  return `${m}:${ss}`;
+}
+
+// ---------- script loaders ----------
+let ytReady;
+function loadYouTube() {
+  if (ytReady) return ytReady;
+  ytReady = new Promise(resolve => {
+    if (window.YT && window.YT.Player) return resolve(window.YT);
+    const prev = window.onYouTubeIframeAPIReady;
+    window.onYouTubeIframeAPIReady = () => { prev && prev(); resolve(window.YT); };
+    const s = document.createElement('script');
+    s.src = 'https://www.youtube.com/iframe_api';
+    document.head.appendChild(s);
+  });
+  return ytReady;
+}
+
+let fbReady;
+function loadFacebook() {
+  if (fbReady) return fbReady;
+  fbReady = new Promise(resolve => {
+    if (window.FB) return resolve(window.FB);
+    window.fbAsyncInit = () => { window.FB.init({ xfbml: false, version: 'v19.0' }); resolve(window.FB); };
+    if (!document.getElementById('fb-root')) {
+      const root = document.createElement('div'); root.id = 'fb-root'; document.body.prepend(root);
+    }
+    const s = document.createElement('script');
+    s.src = 'https://connect.facebook.net/en_US/sdk.js';
+    s.async = true; s.defer = true; s.crossOrigin = 'anonymous';
+    document.head.appendChild(s);
+  });
+  return fbReady;
+}
+
+// ---------- mount ----------
+// opts: { start, end, loop, autoplay, muted }
+export function mountPlayer(container, clip, opts = {}) {
+  container.innerHTML = '';
+  container.classList.toggle('landscape', clip.platform === 'youtube' && !isVertical(clip));
+  switch (clip.platform) {
+    case 'youtube': return youtubePlayer(container, clip, opts);
+    case 'facebook': return facebookPlayer(container, clip, opts);
+    case 'tiktok': return iframePlayer(container,
+      clip.video_id ? `https://www.tiktok.com/player/v1/${clip.video_id}?loop=1&autoplay=${opts.autoplay ? 1 : 0}&music_info=0&description=0&rel=0` : null, clip);
+    case 'instagram': return iframePlayer(container,
+      clip.video_id ? `https://www.instagram.com/reel/${clip.video_id}/embed/` : null, clip);
+    default: return iframePlayer(container, null, clip);
+  }
+}
+
+function isVertical(clip) {
+  return /\/shorts\//.test(clip.url || '');
+}
+
+function youtubePlayer(container, clip, opts) {
+  const el = document.createElement('div');
+  container.appendChild(el);
+  let player = null, timer = null, destroyed = false;
+  const start = opts.start ?? 0;
+  const end = opts.end ?? null;
+  const api = {
+    canSeek: true,
+    getTime: () => (player && player.getCurrentTime ? player.getCurrentTime() : null),
+    seekTo: s => player && player.seekTo && player.seekTo(s, true),
+    play: () => player && player.playVideo && player.playVideo(),
+    pause: () => player && player.pauseVideo && player.pauseVideo(),
+    setMuted: m => player && (m ? player.mute() : player.unMute()),
+    destroy: () => { destroyed = true; clearInterval(timer); try { player && player.destroy(); } catch {} },
+  };
+  loadYouTube().then(YT => {
+    if (destroyed) return;
+    player = new YT.Player(el, {
+      videoId: clip.video_id,
+      playerVars: {
+        start: Math.floor(start), playsinline: 1, rel: 0, modestbranding: 1,
+        autoplay: opts.autoplay ? 1 : 0, mute: opts.muted ? 1 : 0, controls: 1,
+      },
+      events: {
+        onReady: e => { if (opts.muted) e.target.mute(); if (opts.autoplay) e.target.playVideo(); },
+        onStateChange: e => {
+          if (e.data === YT.PlayerState.ENDED && opts.loop) { player.seekTo(start, true); player.playVideo(); }
+        },
+      },
+    });
+    if (opts.loop && end != null) {
+      timer = setInterval(() => {
+        const t = api.getTime();
+        if (t != null && t >= end) { player.seekTo(start, true); }
+      }, 200);
+    }
+  });
+  return api;
+}
+
+function facebookPlayer(container, clip, opts) {
+  const href = clip.video_id ? `https://www.facebook.com/watch/?v=${clip.video_id}` : clip.url;
+  const div = document.createElement('div');
+  div.className = 'fb-video';
+  div.setAttribute('data-href', href);
+  div.setAttribute('data-width', 'auto');
+  div.setAttribute('data-show-text', 'false');
+  div.setAttribute('data-allowfullscreen', 'true');
+  if (opts.autoplay) div.setAttribute('data-autoplay', 'true');
+  const id = 'fbv-' + Math.random().toString(36).slice(2);
+  div.id = id;
+  container.appendChild(div);
+  const fallback = setTimeout(() => {
+    if (!player) container.appendChild(openLink(clip, 'Facebook didn\u2019t load this video here.'));
+  }, 9000);
+
+  let player = null, timer = null, destroyed = false, sub = null, endSub = null;
+  const start = opts.start ?? 0;
+  const end = opts.end ?? null;
+  const api = {
+    canSeek: false,
+    getTime: () => (player ? player.getCurrentPosition() : null),
+    seekTo: s => player && player.seek(s),
+    play: () => player && player.play(),
+    pause: () => player && player.pause(),
+    setMuted: m => player && (m ? player.mute() : player.unmute()),
+    destroy: () => {
+      destroyed = true; clearInterval(timer); clearTimeout(fallback);
+      try { sub && sub.release && sub.release(); endSub && endSub.release && endSub.release(); } catch {}
+    },
+  };
+  loadFacebook().then(FB => {
+    if (destroyed) return;
+    const onReady = msg => {
+      if (msg.type !== 'video' || msg.id !== id || destroyed) return;
+      player = msg.instance;
+      api.canSeek = true;
+      clearTimeout(fallback);
+      if (opts.muted) player.mute(); else player.unmute();
+      if (start) player.seek(start);
+      if (opts.autoplay) player.play();
+      endSub = player.subscribe('finishedPlaying', () => {
+        if (opts.loop) { player.seek(start); player.play(); }
+      });
+      if (opts.loop && end != null) {
+        timer = setInterval(() => {
+          const t = player.getCurrentPosition();
+          if (t >= end) player.seek(start);
+        }, 250);
+      }
+    };
+    FB.Event.subscribe('xfbml.ready', onReady);
+    sub = { release: () => FB.Event.unsubscribe('xfbml.ready', onReady) };
+    FB.XFBML.parse(container);
+  });
+  return api;
+}
+
+function iframePlayer(container, src, clip) {
+  if (!src) {
+    container.appendChild(openLink(clip, 'This site can\u2019t be played inside the app.'));
+  } else {
+    const f = document.createElement('iframe');
+    f.src = src;
+    f.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
+    f.allowFullscreen = true;
+    container.appendChild(f);
+  }
+  return { canSeek: false, getTime: () => null, seekTo() {}, play() {}, pause() {}, setMuted() {}, destroy() {} };
+}
+
+function openLink(clip, msg) {
+  const d = document.createElement('div');
+  d.className = 'player-fallback';
+  const inner = document.createElement('div');
+  const p = document.createElement('p'); p.textContent = msg;
+  const a = document.createElement('a');
+  a.className = 'btn accent'; a.href = clip.url; a.target = '_blank'; a.rel = 'noopener';
+  a.textContent = 'Open original';
+  inner.append(p, a); d.appendChild(inner);
+  return d;
+}
