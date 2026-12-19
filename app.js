@@ -235,7 +235,7 @@ function renderToday() {
   const d = todayIdx();
   const date = new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
   setTitle('Today', `<button class="icon-btn" id="logout" aria-label="Sign out">${ICON.logout}</button>`);
-  $('#logout').onclick = async () => { if (await confirmSheet('Sign out of Shortlist?', 'Sign out')) sb.auth.signOut(); };
+  $('#logout').onclick = async () => { if (await confirmSheet('Sign out of Shortlist?', 'Sign out')) sb.auth.signOut({ scope: 'local' }); };
   const planned = S.schedule.filter(s => s.day_of_week === d).map(s => byId(S.workouts, s.workout_id)).filter(Boolean);
   const recent = S.clips.slice(0, 6);
   view.innerHTML = `
