@@ -11,5 +11,8 @@ Share menu of other apps.
 
 - `index.html`, `styles.css`, `app.js`: the app
 - `players.js`: link parsing and embedded players for each platform
-- `supabase/schema.sql`: database tables and row level security
+- `media.js`: video files you bring in (thumbnail, shrinking big recordings, shared files)
+- `sw.js`: offline cache and the Android share target (links and video files)
+- `supabase/*.sql`: database tables, folders, storage buckets and row level security
+- `supabase/functions/link-info`: looks up a link's caption and thumbnail
 - `config.js`: Supabase URL and publishable key (safe to be public)

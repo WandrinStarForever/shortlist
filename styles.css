@@ -235,3 +235,5 @@ body:has(.pick-bar) main { padding-bottom: 90px; }
 h2 .muted { text-transform: none; letter-spacing: 0; font-weight: 600; }
 .file-row { display: flex; align-items: center; gap: 12px; }
 .file-row .btn { cursor: pointer; }
+html:has(body.playing) { background: #0b1213; }
+body.playing .player { max-height: 52vh; }
