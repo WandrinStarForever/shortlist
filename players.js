@@ -182,8 +182,10 @@ function facebookPlayer(container, clip, opts) {
   div.id = id;
   container.appendChild(div);
   const fallback = setTimeout(() => {
-    if (!player) container.appendChild(openLink(clip, 'Facebook didn\u2019t load this video here.'));
-  }, 9000);
+    if (player) return;
+    div.style.display = 'none';
+    container.appendChild(openLink(clip, 'Facebook doesn\u2019t allow this reel to play inside other apps (usually because of its music).'));
+  }, 7000);
 
   let player = null, timer = null, destroyed = false, sub = null, endSub = null;
   const start = opts.start ?? 0;
@@ -243,11 +245,14 @@ function iframePlayer(container, src, clip) {
 function openLink(clip, msg) {
   const d = document.createElement('div');
   d.className = 'player-fallback';
+  if (clip.thumbnail_url) {
+    d.style.background = `linear-gradient(rgba(0,0,0,.55), rgba(0,0,0,.75)), center / cover no-repeat url("${clip.thumbnail_url.replace(/"/g, '%22')}")`;
+  }
   const inner = document.createElement('div');
   const p = document.createElement('p'); p.textContent = msg;
   const a = document.createElement('a');
   a.className = 'btn accent'; a.href = clip.url; a.target = '_blank'; a.rel = 'noopener';
-  a.textContent = 'Open original';
+  a.textContent = clip.platform === 'facebook' ? 'Watch in Facebook' : 'Open original';
   inner.append(p, a); d.appendChild(inner);
   return d;
 }

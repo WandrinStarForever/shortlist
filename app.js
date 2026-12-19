@@ -11,7 +11,9 @@ const todayIdx = () => (new Date().getDay() + 6) % 7; // 0 = Monday
 
 const S = {
   session: null,
-  cats: [], clips: [], exercises: [], workouts: [], items: [], schedule: [],
+  cats: [], clips: [], exercises: [], workouts: [], items: [], schedule: [], folders: [],
+  picking: null, // Set of clip ids while building a routine from the library
+  pickDay: null, // day to schedule the new routine on, when started from the Week tab
   loaded: false,
   player: null,
   play: null,
@@ -114,16 +116,18 @@ function rangeLabel(ex) {
 
 // ---------- data ----------
 async function loadAll() {
-  const [cats, clips, exercises, workouts, items, schedule] = await Promise.all([
+  const [cats, clips, exercises, workouts, items, schedule, folders] = await Promise.all([
     sb.from('categories').select('*').order('position'),
     sb.from('clips').select('*').order('created_at', { ascending: false }),
     sb.from('exercises').select('*').order('created_at'),
     sb.from('workouts').select('*').order('created_at'),
     sb.from('workout_items').select('*').order('position'),
     sb.from('schedule').select('*').order('position'),
+    sb.from('folders').select('*').order('position'),
   ]);
-  const err = [cats, clips, exercises, workouts, items, schedule].find(r => r.error);
+  const err = [cats, clips, exercises, workouts, items, schedule, folders].find(r => r.error);
   if (err) { toast(err.error.message); throw err.error; }
+  S.folders = folders.data;
   S.cats = cats.data; S.clips = clips.data; S.exercises = exercises.data;
   S.workouts = workouts.data; S.items = items.data; S.schedule = schedule.data;
   S.loaded = true;
@@ -170,7 +174,8 @@ function route() {
   stopPlayer();
   stopPlayMode();
   closeSheet();
-  const [name, arg] = location.hash.replace(/^#/, '').split('/').map(decodeURIComponent);
+  const [name, arg, arg2] = location.hash.replace(/^#/, '').split('/').map(decodeURIComponent);
+  if (name !== 'library') { S.picking = null; S.pickDay = null; }
   const tab = { clip: 'library', workout: 'workouts', play: '' }[name] ?? (name || 'today');
   document.querySelectorAll('#tabbar a').forEach(a => a.classList.toggle('active', a.dataset.tab === tab));
   $('#tabbar').hidden = name === 'play';
@@ -178,7 +183,7 @@ function route() {
   document.body.classList.toggle('playing', name === 'play');
   window.scrollTo(0, 0);
   switch (name) {
-    case 'library': return renderLibrary(arg);
+    case 'library': return renderLibrary(arg, arg2);
     case 'clip': return renderClip(arg);
     case 'workouts': return renderWorkouts();
     case 'workout': return renderWorkout(arg);
@@ -234,29 +239,125 @@ function workoutCard(w, withStart) {
     ${withStart && st.count ? `<a class="btn accent" href="#play/${w.id}">${ICON.play} Start</a>` : ''}
   </div>`;
 }
-function clipTile(c) {
+function clipTile(c, picking = false) {
   const n = S.exercises.filter(e => e.clip_id === c.id).length;
+  const folder = c.folder_id && byId(S.folders, c.folder_id);
+  const sub = folder ? `<div class="tile-sub">${esc(folder.name)}</div>` : '';
+  if (picking) {
+    return `<a class="tile pickable ${S.picking.has(c.id) ? 'picked' : ''}" href="#" data-pick="${c.id}">
+      ${clipThumbHTML(c, c.category === 'Workout' && n > 1 ? n : 0)}<span class="tick">\u2713</span>
+      <div class="tile-title">${esc(c.title || 'Untitled video')}</div>${sub}</a>`;
+  }
   return `<a class="tile" href="#clip/${c.id}">${clipThumbHTML(c, c.category === 'Workout' && n > 1 ? n : 0)}
-    <div class="tile-title">${esc(c.title || 'Untitled video')}</div></a>`;
+    <div class="tile-title">${esc(c.title || 'Untitled video')}</div>${sub}</a>`;
 }
 
 // ---------- Library ----------
-function renderLibrary(cat) {
-  setTitle('Library');
+const foldersOf = cat => S.folders.filter(f => f.category === cat).sort((a, b) => a.position - b.position);
+
+function renderLibrary(cat, folderId) {
+  const picking = !!S.picking;
+  setTitle(picking ? 'Pick videos' : 'Library', picking
+    ? '<button class="btn ghost" id="pick-cancel">Cancel</button>'
+    : '<button class="btn secondary" id="pick-start">Build routine</button>');
   const active = cat && S.cats.some(c => c.name === cat) ? cat : 'All';
-  const list = active === 'All' ? S.clips : S.clips.filter(c => c.category === active);
+  const folders = active === 'All' ? [] : foldersOf(active);
+  const activeFolder = folderId && folders.some(f => f.id === folderId) ? folderId : null;
+  let list = active === 'All' ? S.clips : S.clips.filter(c => c.category === active);
+  if (activeFolder) list = list.filter(c => c.folder_id === activeFolder);
+  const hrefFor = (c, f) => '#library' + (c && c !== 'All' ? '/' + encodeURIComponent(c) + (f ? '/' + f : '') : '');
+
+  let body;
+  if (!list.length) {
+    body = `<div class="card empty" style="margin-top:12px"><strong>No videos here yet</strong>
+      ${activeFolder ? 'Move videos into this folder from a video\u2019s edit button, or save a new one.' : 'Share a video to Shortlist from Facebook or YouTube, or tap + to paste a link.'}</div>`;
+  } else if (active !== 'All' && !activeFolder && folders.length) {
+    // grouped by folder
+    const groups = [...folders.map(f => ({ name: f.name, id: f.id, clips: list.filter(c => c.folder_id === f.id) })),
+      { name: 'Not in a folder', id: null, clips: list.filter(c => !c.folder_id || !folders.some(f => f.id === c.folder_id)) }]
+      .filter(g => g.clips.length);
+    body = groups.map(g => `<h2>${esc(g.name)} <span class="muted">· ${g.clips.length}</span></h2>
+      <div class="grid">${g.clips.map(c => clipTile(c, picking)).join('')}</div>`).join('');
+  } else {
+    body = `<div class="grid" style="margin-top:10px">${list.map(c => clipTile(c, picking)).join('')}</div>`;
+  }
+
   view.innerHTML = `
     <div class="chips" id="cats">
-      ${['All', ...S.cats.map(c => c.name)].map(n => `<button class="chip ${n === active ? 'active' : ''}" data-cat="${esc(n)}">${esc(n)}</button>`).join('')}
-      <button class="chip" id="new-cat" aria-label="New category">+ New</button>
+      ${['All', ...S.cats.map(c => c.name)].map(n => `<a class="chip ${n === active ? 'active' : ''}" href="${hrefFor(n)}">${esc(n)}</a>`).join('')}
+      ${picking ? '' : '<button class="chip" id="new-cat">+ Category</button>'}
     </div>
-    ${list.length ? `<div class="grid" style="margin-top:10px">${list.map(clipTile).join('')}</div>` : `
-      <div class="card empty" style="margin-top:12px"><strong>No videos here yet</strong>
-        Share a video to Shortlist from Facebook or YouTube, or tap + to paste a link.</div>`}`;
-  view.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => {
-    location.hash = b.dataset.cat === 'All' ? '#library' : `#library/${encodeURIComponent(b.dataset.cat)}`;
-  });
-  $('#new-cat').onclick = () => newCategorySheet(name => (location.hash = `#library/${encodeURIComponent(name)}`));
+    ${active !== 'All' ? `<div class="chips folder-chips">
+      <a class="chip small-chip ${!activeFolder ? 'active' : ''}" href="${hrefFor(active)}">All ${esc(active.toLowerCase())}</a>
+      ${folders.map(f => `<a class="chip small-chip ${f.id === activeFolder ? 'active' : ''}" href="${hrefFor(active, f.id)}">${esc(f.name)}</a>`).join('')}
+      ${picking ? '' : '<button class="chip small-chip" id="manage-folders">Folders\u2026</button>'}
+    </div>` : ''}
+    ${picking ? '<p class="muted small" style="margin:6px 2px 0">Tap the videos you want in this routine. Switch categories and folders as you go.</p>' : ''}
+    ${body}
+    ${picking ? `<div class="pick-bar"><span><b id="pick-count">${S.picking.size}</b> picked</span>
+      <button class="btn accent" id="pick-done" ${S.picking.size ? '' : 'disabled'}>Make routine</button></div>` : ''}`;
+
+  const nc = $('#new-cat'); if (nc) nc.onclick = () => newCategorySheet(name => (location.hash = hrefFor(name)));
+  const mf = $('#manage-folders'); if (mf) mf.onclick = () => manageFoldersSheet(active);
+  const ps = $('#pick-start'); if (ps) ps.onclick = () => { S.picking = new Set(); route(); };
+  const pc = $('#pick-cancel'); if (pc) pc.onclick = () => { S.picking = null; S.pickDay = null; route(); };
+  if (picking) {
+    $('#fab').hidden = true;
+    view.querySelectorAll('[data-pick]').forEach(t => t.onclick = e => {
+      e.preventDefault();
+      const id = t.dataset.pick;
+      if (S.picking.has(id)) S.picking.delete(id); else S.picking.add(id);
+      t.classList.toggle('picked', S.picking.has(id));
+      $('#pick-count').textContent = S.picking.size;
+      $('#pick-done').disabled = !S.picking.size;
+    });
+    $('#pick-done').onclick = () => buildRoutineSheet();
+  }
+}
+
+function manageFoldersSheet(cat) {
+  const draw = () => `<h3>${esc(cat)} folders</h3>
+    <div class="list">${foldersOf(cat).map((f, i, arr) => `<div class="item">
+      <input class="input grow" data-rename="${f.id}" value="${esc(f.name)}" style="min-height:40px">
+      <div class="reorder">
+        <button class="icon-btn" data-fmove="${f.id}:-1" ${i === 0 ? 'disabled' : ''} aria-label="Move up">${ICON.up}</button>
+        <button class="icon-btn" data-fmove="${f.id}:1" ${i === arr.length - 1 ? 'disabled' : ''} aria-label="Move down">${ICON.down}</button>
+      </div>
+      <button class="icon-btn" data-fdel="${f.id}" aria-label="Delete folder">${ICON.trash}</button>
+    </div>`).join('') || '<p class="muted">No folders yet.</p>'}</div>
+    <form class="row" id="nf" style="margin-top:12px"><input class="input grow" name="name" placeholder="New folder, e.g. Glutes" maxlength="40">
+      <button class="btn" type="submit">Add</button></form>
+    <button class="btn secondary block" id="fdone" style="margin-top:12px">Done</button>`;
+  const wire = sh => {
+    sh.querySelector('#nf').onsubmit = async e => {
+      e.preventDefault();
+      const name = e.target.name.value.trim(); if (!name) return;
+      S.folders.push(await q(sb.from('folders').insert({ category: cat, name, position: foldersOf(cat).length }).select().single()));
+      sh.innerHTML = draw(); wire(sh);
+    };
+    sh.querySelectorAll('[data-rename]').forEach(inp => inp.onchange = async () => {
+      const f = byId(S.folders, inp.dataset.rename); const name = inp.value.trim(); if (!name) return;
+      await q(sb.from('folders').update({ name }).eq('id', f.id)); f.name = name;
+    });
+    sh.querySelectorAll('[data-fmove]').forEach(b => b.onclick = async () => {
+      const [id, d] = b.dataset.fmove.split(':'); const arr = foldersOf(cat);
+      const i = arr.findIndex(f => f.id === id), j = i + Number(d);
+      [arr[i], arr[j]] = [arr[j], arr[i]]; arr.forEach((f, k) => (f.position = k));
+      await Promise.all([arr[i], arr[j]].map(f => sb.from('folders').update({ position: f.position }).eq('id', f.id)));
+      sh.innerHTML = draw(); wire(sh);
+    });
+    sh.querySelectorAll('[data-fdel]').forEach(b => b.onclick = async () => {
+      const f = byId(S.folders, b.dataset.fdel);
+      const n = S.clips.filter(c => c.folder_id === f.id).length;
+      if (n && !(await confirmSheet(`Delete \u201c${f.name}\u201d? Its ${n} video${n === 1 ? '' : 's'} stay in ${cat}, just not in a folder.`))) return manageFoldersSheet(cat);
+      await q(sb.from('folders').delete().eq('id', f.id));
+      S.folders = S.folders.filter(x => x !== f);
+      S.clips.forEach(c => { if (c.folder_id === f.id) c.folder_id = null; });
+      manageFoldersSheet(cat);
+    });
+    sh.querySelector('#fdone').onclick = () => { closeSheet(); route(); };
+  };
+  openSheet(draw(), wire);
 }
 
 function newCategorySheet(after) {
@@ -278,22 +379,136 @@ function newCategorySheet(after) {
   });
 }
 
+// Build a workout ("routine") from the videos picked in the library.
+function buildRoutineSheet() {
+  const clips = [...S.picking].map(id => byId(S.clips, id)).filter(Boolean);
+  const nEx = clips.reduce((n, c) => n + Math.max(1, S.exercises.filter(e => e.clip_id === c.id).length), 0);
+  const preDays = new Set(S.pickDay != null ? [S.pickDay] : []);
+  openSheet(`<h3>Make a routine</h3>
+    <form class="stack" id="br">
+      <p class="muted small" style="margin:0">${clips.length} video${clips.length === 1 ? '' : 's'} · ${nEx} exercise${nEx === 1 ? '' : 's'}</p>
+      <label class="field">Add to<select class="input" name="workout">
+        <option value="__new">New routine</option>
+        ${S.workouts.map(w => `<option value="${w.id}">${esc(w.name)}</option>`).join('')}</select></label>
+      <input class="input" name="newname" placeholder="Routine name, e.g. Monday core" autofocus>
+      <div class="fields-2">
+        <label class="field">Sets<input class="input" name="sets" type="number" inputmode="numeric" min="1" value="3"></label>
+        <label class="field">Rest between sets (s)<input class="input" name="rest" type="number" inputmode="numeric" min="0" value="30"></label>
+      </div>
+      <div><div class="small muted" style="font-weight:700;margin-bottom:6px">Repeat on</div>
+        <div class="chips" id="br-days">${DAYS.map((d, i) => `<button type="button" class="chip ${preDays.has(i) ? 'active' : ''}" data-d="${i}">${d.slice(0, 3)}</button>`).join('')}</div></div>
+      <button class="btn big block" type="submit">Save routine</button>
+    </form>`, sh => {
+    const f = sh.querySelector('#br');
+    const days = new Set(preDays);
+    f.workout.onchange = () => (f.newname.hidden = f.workout.value !== '__new');
+    sh.querySelectorAll('[data-d]').forEach(b => b.onclick = () => {
+      const d = Number(b.dataset.d); days.has(d) ? days.delete(d) : days.add(d); b.classList.toggle('active');
+    });
+    f.onsubmit = async e => {
+      e.preventDefault();
+      const btn = f.querySelector('[type=submit]'); btn.disabled = true;
+      try {
+        let wid = f.workout.value;
+        if (wid === '__new') {
+          const name = f.newname.value.trim(); if (!name) { btn.disabled = false; return toast('Give the routine a name'); }
+          const w = await q(sb.from('workouts').insert({ name }).select().single()); S.workouts.push(w); wid = w.id;
+        }
+        const exs = [];
+        for (const c of clips) {
+          let mine = S.exercises.filter(x => x.clip_id === c.id);
+          if (!mine.length) {
+            const ex = await q(sb.from('exercises').insert({ clip_id: c.id, name: c.title || 'Exercise' }).select().single());
+            S.exercises.push(ex); mine = [ex];
+          }
+          exs.push(...mine);
+        }
+        const sets = Math.max(1, num(f.sets.value) || 1), rest = num(f.rest.value) ?? 30;
+        let pos = S.items.filter(i => i.workout_id === wid).length;
+        const rows = exs.map(x => ({ workout_id: wid, exercise_id: x.id, position: pos++, sets, reps: x.reps, seconds: x.seconds, rest_seconds: rest }));
+        S.items.push(...await q(sb.from('workout_items').insert(rows).select()));
+        const existing = new Set(S.schedule.filter(s => s.workout_id === wid).map(s => s.day_of_week));
+        const add = [...days].filter(d => !existing.has(d)).map(d => ({ workout_id: wid, day_of_week: d, position: S.schedule.filter(s => s.day_of_week === d).length }));
+        if (add.length) S.schedule.push(...await q(sb.from('schedule').insert(add).select()));
+        S.picking = null; S.pickDay = null;
+        closeSheet(); toast('Routine saved');
+        location.hash = `#workout/${wid}`;
+      } catch { btn.disabled = false; }
+    };
+  });
+}
+
 // ---------- Add a link ----------
 function catOptions(selected) {
   return S.cats.map(c => `<option ${c.name === selected ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
+}
+function folderOptions(cat, selected) {
+  return `<option value="">No folder</option>` +
+    foldersOf(cat).map(f => `<option value="${f.id}" ${f.id === selected ? 'selected' : ''}>${esc(f.name)}</option>`).join('') +
+    `<option value="__new">+ New folder\u2026</option>`;
+}
+function wireFolderSelect(form) {
+  const label = form.folder.closest('label');
+  const box = document.createElement('div');
+  box.className = 'row'; box.hidden = true;
+  box.innerHTML = `<input class="input grow" placeholder="New folder name" maxlength="40"><button class="btn" type="button">Add</button>`;
+  (label.parentElement.classList.contains('fields-2') ? label.parentElement : label).after(box);
+  const input = box.querySelector('input');
+  const add = async () => {
+    const name = input.value.trim(); if (!name) return;
+    const cat = form.category.value;
+    let f = foldersOf(cat).find(x => x.name.toLowerCase() === name.toLowerCase());
+    if (!f) { f = await q(sb.from('folders').insert({ category: cat, name, position: foldersOf(cat).length }).select().single()); S.folders.push(f); }
+    form.folder.innerHTML = folderOptions(cat, f.id);
+    input.value = ''; box.hidden = true;
+  };
+  box.querySelector('button').onclick = add;
+  input.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); add(); } };
+  form.folder.onchange = () => {
+    box.hidden = form.folder.value !== '__new';
+    if (!box.hidden) input.focus();
+  };
+  const prevCat = form.category.onchange;
+  form.category.onchange = e => { box.hidden = true; prevCat && prevCat(e); };
+}
+
+// Turn a platform's page title into a short, readable exercise or recipe name.
+function cleanTitle(title, description) {
+  const generic = /^(facebook|reels?|watch|log in.*|instagram|tiktok.*|youtube|video)$/i;
+  let t = (title || '').trim();
+  if (!t || generic.test(t)) t = (description || '').trim();
+  const ig = t.match(/on Instagram:\s*["\u201c](.+?)["\u201d]?$/i);
+  if (ig) t = ig[1];
+  t = t.split(/\s+\|\s+/).filter(p => !/\b(views?|reactions?|likes?|comments?|shares?)\b/i.test(p) && !/^by\s/i.test(p)).join(' | ') || t;
+  t = t.replace(/#[\p{L}\p{N}_]+/gu, '').replace(/\s{2,}/g, ' ').trim();
+  t = t.split(/(?<=[.!?])\s|\n/)[0].trim();
+  if (t.length > 70) t = t.slice(0, 70).replace(/\s+\S*$/, '') + '\u2026';
+  return generic.test(t) ? '' : t;
+}
+
+async function lookupLink(url) {
+  try {
+    const { data, error } = await sb.functions.invoke('link-info', { body: { url } });
+    if (error || !data || data.error) return null;
+    return data;
+  } catch { return null; }
 }
 
 function openAddSheet(prefill = {}) {
   const url = findUrl(prefill.url) || findUrl(prefill.text) || '';
   let title = prefill.title || '';
-  if (!title && prefill.text) title = prefill.text.replace(url, '').trim().slice(0, 120);
+  if (!title && prefill.text) title = cleanTitle(prefill.text.replace(url, ''), '');
+  const cat0 = prefill.category || 'Workout';
   openSheet(`<h3>Save a video</h3>
     <form class="stack" id="add-form">
       <label class="field">Link<input class="input" name="url" type="url" inputmode="url" value="${esc(url)}"
         placeholder="Paste a Facebook, YouTube, Instagram or TikTok link" required ${url ? '' : 'autofocus'}></label>
-      <div id="add-preview" class="small muted"></div>
-      <label class="field">Name<input class="input" name="title" value="${esc(title)}" placeholder="e.g. Banded side twist" ${url ? 'autofocus' : ''}></label>
-      <label class="field">Category<select class="input" name="category">${catOptions(prefill.category || 'Workout')}</select></label>
+      <div class="row" id="add-preview" style="gap:12px"></div>
+      <label class="field">Name<input class="input" name="title" value="${esc(title)}" placeholder="Looking up the video\u2026"></label>
+      <div class="fields-2">
+        <label class="field">Category<select class="input" name="category">${catOptions(cat0)}</select></label>
+        <label class="field">Folder<select class="input" name="folder">${folderOptions(cat0, prefill.folder_id || null)}</select></label>
+      </div>
       <div id="workout-bits" class="stack">
         <div class="fields-2">
           <label class="field">Reps<input class="input" name="reps" type="number" inputmode="numeric" min="0" placeholder="e.g. 12"></label>
@@ -306,23 +521,53 @@ function openAddSheet(prefill = {}) {
     const form = sh.querySelector('#add-form');
     const preview = sh.querySelector('#add-preview');
     const bits = sh.querySelector('#workout-bits');
-    const update = () => {
-      const p = form.url.value ? parseLink(findUrl(form.url.value) || form.url.value) : null;
-      preview.textContent = p ? `Recognised: ${p.platform}${p.platform === 'other' ? ' (will open the original link)' : ''}` : '';
-      bits.hidden = form.category.value !== 'Workout';
+    let info = null, lookedUp = '', titleEdited = !!title, seq = 0;
+    form.title.oninput = () => (titleEdited = true);
+    const drawPreview = (p, state) => {
+      const thumb = (info && info.image) || (p && p.thumbnail);
+      preview.innerHTML = !p ? '' : `
+        ${thumb ? `<img src="${esc(thumb)}" alt="" style="width:54px;height:72px;object-fit:cover;border-radius:10px">` : ''}
+        <div class="small muted">${state === 'loading' ? 'Looking up the video\u2026' : `From ${esc(p.platform)}${p.platform === 'other' ? ' (opens the original link)' : ''}`}</div>`;
     };
-    form.url.oninput = update; form.category.onchange = update; update();
+    const update = async () => {
+      bits.hidden = form.category.value !== 'Workout';
+      const raw = findUrl(form.url.value) || '';
+      const p = raw ? parseLink(raw) : null;
+      if (!p) { drawPreview(null); return; }
+      if (raw === lookedUp) return drawPreview(p);
+      lookedUp = raw; info = null;
+      drawPreview(p, 'loading');
+      const my = ++seq;
+      const res = await lookupLink(raw);
+      if (my !== seq) return;
+      info = res;
+      const suggestion = res ? cleanTitle(res.title, res.description) : '';
+      if (!titleEdited && suggestion) form.title.value = suggestion;
+      form.title.placeholder = 'e.g. Banded side twist';
+      drawPreview(p);
+    };
+    form.url.oninput = () => { clearTimeout(update._t); update._t = setTimeout(update, 350); };
+    form.category.onchange = () => { form.folder.innerHTML = folderOptions(form.category.value, null); update(); };
+    wireFolderSelect(form);
+    update();
     form.onsubmit = async e => {
       e.preventDefault();
       const raw = findUrl(form.url.value) || form.url.value.trim();
-      const p = parseLink(raw);
+      let p = parseLink(raw);
       if (!p) return toast('That doesn\u2019t look like a link');
+      // A share link may resolve to a proper video link with an id we can play.
+      if (info && info.finalUrl && !p.videoId) {
+        const better = parseLink(info.finalUrl);
+        if (better && better.videoId && better.platform === p.platform) p = { ...better, url: p.url };
+      }
       const btn = form.querySelector('[type=submit]'); btn.disabled = true;
       try {
         const clip = await q(sb.from('clips').insert({
           url: p.url, platform: p.platform, video_id: p.videoId,
-          title: form.title.value.trim() || null, thumbnail_url: p.thumbnail || null,
+          title: form.title.value.trim() || null,
+          thumbnail_url: (info && info.image) || p.thumbnail || null,
           category: form.category.value,
+          folder_id: form.folder.value && form.folder.value !== '__new' ? form.folder.value : null,
         }).select().single());
         S.clips.unshift(clip);
         if (clip.category === 'Workout') {
@@ -403,14 +648,20 @@ function editClipSheet(clip) {
   openSheet(`<h3>Edit video</h3>
     <form class="stack" id="clip-form">
       <label class="field">Name<input class="input" name="title" value="${esc(clip.title || '')}"></label>
-      <label class="field">Category<select class="input" name="category">${catOptions(clip.category)}</select></label>
+      <div class="fields-2">
+        <label class="field">Category<select class="input" name="category">${catOptions(clip.category)}</select></label>
+        <label class="field">Folder<select class="input" name="folder">${folderOptions(clip.category, clip.folder_id)}</select></label>
+      </div>
       <button class="btn block" type="submit">Save</button>
       <button class="btn danger block" type="button" id="del-clip">Delete video</button>
     </form>`, sh => {
     const f = sh.querySelector('#clip-form');
+    f.category.onchange = () => (f.folder.innerHTML = folderOptions(f.category.value, null));
+    wireFolderSelect(f);
     f.onsubmit = async e => {
       e.preventDefault();
-      const patch = { title: f.title.value.trim() || null, category: f.category.value };
+      const fid = f.folder.value && f.folder.value !== '__new' ? f.folder.value : null;
+      const patch = { title: f.title.value.trim() || null, category: f.category.value, folder_id: fid };
       await q(sb.from('clips').update(patch).eq('id', clip.id));
       Object.assign(clip, patch);
       if (patch.category === 'Workout' && !S.exercises.some(x => x.clip_id === clip.id)) {
@@ -680,7 +931,8 @@ function renderWeek() {
     return `<div class="day ${i === t ? 'today' : ''}">
       <div class="row spread"><span class="day-name">${d}${i === t ? ' · today' : ''}</span>
         ${S.workouts.length ? `<select class="input" data-add-day="${i}" style="width:auto;min-height:36px;padding:4px 10px;font-size:14px">
-          <option value="">+ Add</option>${S.workouts.map(w => `<option value="${w.id}">${esc(w.name)}</option>`).join('')}</select>` : ''}
+          <option value="">+ Add</option>${S.workouts.map(w => `<option value="${w.id}">${esc(w.name)}</option>`).join('')}
+          <option value="__lib">Build from library\u2026</option></select>` : `<button class="btn ghost" data-lib-day="${i}">+ Build from library</button>`}
       </div>
       <div>${rows.map(s => {
         const w = byId(S.workouts, s.workout_id);
@@ -689,17 +941,24 @@ function renderWeek() {
       }).join('') || '<span class="muted small">Rest day</span>'}</div>
     </div>`;
   }).join('')}</div>
-  ${S.workouts.length ? '' : '<p class="muted" style="text-align:center;margin-top:14px">Create a workout first, then plan it here.</p>'}`;
+  <p class="muted small" style="text-align:center;margin-top:14px">Tip: in Library, tap \u201cBuild routine\u201d to pick videos and schedule them in one go.</p>`;
   view.querySelectorAll('[data-add-day]').forEach(sel => sel.onchange = async () => {
     if (!sel.value) return;
     const d = Number(sel.dataset.addDay);
+    if (sel.value === '__lib') return startPick(d);
     S.schedule.push(await q(sb.from('schedule').insert({ day_of_week: d, workout_id: sel.value, position: S.schedule.filter(s => s.day_of_week === d).length }).select().single()));
     route();
   });
+  view.querySelectorAll('[data-lib-day]').forEach(b => b.onclick = () => startPick(Number(b.dataset.libDay)));
   view.querySelectorAll('[data-rm]').forEach(b => b.onclick = async () => {
     await q(sb.from('schedule').delete().eq('id', b.dataset.rm));
     S.schedule = S.schedule.filter(s => s.id !== b.dataset.rm); route();
   });
+}
+
+function startPick(day) {
+  location.hash = '#library/Workout';
+  setTimeout(() => { S.picking = new Set(); S.pickDay = day; route(); }, 0);
 }
 
 // ---------- Play mode ----------

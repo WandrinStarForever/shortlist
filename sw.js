@@ -1,6 +1,6 @@
 // Network first for the app's own files, so updates show up right away;
 // falls back to the cached copy when offline.
-const CACHE = 'shortlist-v1';
+const CACHE = 'shortlist-v2';
 const SHELL = ['./', './index.html', './styles.css', './app.js', './players.js', './config.js', './manifest.webmanifest', './icons/icon-192.png'];
 
 self.addEventListener('install', e => {
