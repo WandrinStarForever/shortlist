@@ -37,17 +37,20 @@ jobs:
           SNIPBOOK_KEYSTORE_PASSWORD: ${{ secrets.SNIPBOOK_KEYSTORE_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon assembleDebug
+          ./gradlew --no-daemon assembleDebug bundleRelease
           cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/Snipset-test.apk"
+          cp app/build/outputs/bundle/release/app-release.aab "$RUNNER_TEMP/Snipset-play.aab"
       - uses: actions/upload-artifact@v4
         with:
           name: Snipset-test-apk
-          path: ${{ runner.temp }}/Snipset-test.apk
+          path: |
+            ${{ runner.temp }}/Snipset-test.apk
+            ${{ runner.temp }}/Snipset-play.aab
       - name: Publish to the android-test release
         working-directory: .
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view android-test >/dev/null 2>&1 || gh release create android-test --prerelease --title "Snipset Android test build" --notes "Test build for Daniel and Mervi. Install on Android by opening the APK."
-          gh release upload android-test "$RUNNER_TEMP/Snipset-test.apk" --clobber
+          gh release upload android-test "$RUNNER_TEMP/Snipset-test.apk" "$RUNNER_TEMP/Snipset-play.aab" --clobber
           gh release edit android-test --notes "Test build ${GITHUB_RUN_NUMBER} from ${GITHUB_SHA::7}. Install on Android by opening the APK."

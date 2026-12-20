@@ -40,7 +40,9 @@ android {
             if (System.getenv('SNIPBOOK_KEYSTORE')) signingConfig signingConfigs.tester
         }
         release {
-            minifyEnabled true
+            // Play build: signed with the same key, which becomes the Play upload key.
+            if (System.getenv('SNIPBOOK_KEYSTORE')) signingConfig signingConfigs.tester
+            minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
