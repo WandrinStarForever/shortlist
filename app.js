@@ -916,6 +916,11 @@ function renderLibrary(cat, folderId) {
   setTitle(picking ? 'Add videos' : 'Library', picking
     ? '<button class="btn ghost" id="pick-cancel">Cancel</button>'
     : '<button class="btn secondary" id="pick-start">Build routine</button>');
+  // With no category in the address, open the last one chosen (Workout the first time).
+  if (!cat) {
+    let saved = null; try { saved = localStorage.getItem('libCat'); } catch {}
+    cat = saved || 'Workout';
+  } else { try { localStorage.setItem('libCat', cat); } catch {} }
   const active = cat && S.cats.some(c => c.name === cat) ? cat : 'All';
   const folders = active === 'All' ? [] : foldersOf(active);
   const activeFolder = folderId && folders.some(f => f.id === folderId) ? folderId : null;
@@ -926,7 +931,7 @@ function renderLibrary(cat, folderId) {
   const src = hasStock ? (localStorage.getItem('libSource') || 'all') : 'all';
   if (src === 'household') list = list.filter(c => !c.is_stock);
   if (src === 'snipset') list = list.filter(c => c.is_stock);
-  const hrefFor = (c, f) => '#library' + (c && c !== 'All' ? '/' + encodeURIComponent(c) + (f ? '/' + f : '') : '');
+  const hrefFor = (c, f) => '#library/' + encodeURIComponent(c || 'All') + (c && c !== 'All' && f ? '/' + f : '');
 
   let body;
   if (!list.length) {
