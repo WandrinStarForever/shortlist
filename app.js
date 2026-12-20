@@ -1511,7 +1511,8 @@ function renderClip(id) {
     <h2>Notes</h2>
     <textarea class="input" id="notes" ${clipLocked ? 'readonly' : ''} placeholder="${clip.category === 'Recipes' ? 'Ingredients, oven temperature, changes you made…' : 'Anything to remember'}">${esc(clip.notes || '')}</textarea>
     ${clipLocked ? '' : `<div class="notes-bar"><span class="small muted" id="notes-status">Notes save automatically.</span>
-      <button class="btn secondary" id="notes-save" hidden>Save</button></div>`}`;
+      <button class="btn secondary" id="notes-save" hidden>Save</button></div>`}
+    ${S.isAdmin && !isLoopClip(clip) && (!clip.is_stock || clip.household_id) ? `<button class="btn secondary block" id="c-publish" style="margin-top:16px">${clip.is_stock ? 'Move back to household videos' : 'Make it a Snipset example'}</button>` : ''}`;
 
   const needsFile = clip.platform === 'facebook' && !clip.storage_path;
   if (needsFile && !S.tryEmbed.has(clip.id)) {
@@ -1529,6 +1530,22 @@ function renderClip(id) {
   }, 400);
 
   if (!clipLocked) $('#clip-edit').onclick = () => editClipSheet(clip);
+  const cPub = $('#c-publish');
+  if (cPub) cPub.onclick = async () => {
+    const on = !clip.is_stock;
+    // The video's exercises go with it, so everyone sees them too.
+    const exs = S.exercises.filter(x => x.clip_id === clip.id && (on ? !x.is_stock : x.household_id));
+    const msg = on
+      ? `Show \u201c${clip.title || 'this video'}\u201d to everyone as a Snipset example?` + (exs.length ? ` Its ${exs.length} exercise${exs.length === 1 ? '' : 's'} become built-in too.` : '')
+      : `Move \u201c${clip.title || 'this video'}\u201d back to your household videos? Other households will stop seeing it.`;
+    if (!(await confirmSheet(msg, on ? 'Make it an example' : 'Move it back'))) return;
+    cPub.disabled = true;
+    try {
+      await q(sb.from('clips').update({ is_stock: on }).eq('id', clip.id)); clip.is_stock = on;
+      for (const x of exs) { await q(sb.from('exercises').update({ is_stock: on }).eq('id', x.id)); x.is_stock = on; }
+      toast(on ? 'Now a Snipset example' : 'Back in your household videos'); route();
+    } catch { cPub.disabled = false; }
+  };
   $('#attach').onchange = e => attachFile(clip, e.target.files[0], $('#attach-status'));
   // Notes save by themselves a moment after typing stops (and when leaving the box);
   // the Save button shows while there are changes, for anyone who'd rather tap it.
