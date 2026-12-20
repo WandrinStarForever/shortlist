@@ -1,8 +1,8 @@
 // Offline support: a saved copy of your lists, videos kept on the phone,
 // and a queue for sets logged without a connection.
 
-const DB_NAME = 'snipbook-offline';
-const VIDEO_CACHE = 'snipbook-videos';
+const DB_NAME = 'snipset-offline';
+const VIDEO_CACHE = 'snipset-videos';
 
 function db() {
   return new Promise((resolve, reject) => {
@@ -36,7 +36,7 @@ export const saveSnapshot = data => kvSet('snapshot', { ...data, savedAt: Date.n
 export const loadSnapshot = () => kvGet('snapshot');
 
 // ---- videos kept on the phone ----
-const keyFor = path => new Request(`${location.origin}/__snipbook_video__/${encodeURIComponent(path)}`);
+const keyFor = path => new Request(`${location.origin}/__snipset_video__/${encodeURIComponent(path)}`);
 const hasCaches = () => typeof caches !== 'undefined';
 
 export async function isVideoSaved(path) {

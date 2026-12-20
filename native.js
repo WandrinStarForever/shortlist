@@ -1,5 +1,5 @@
 // Google Health (Fitbit) through Android Health Connect.
-// Only active inside the Snipbook Android app; in a browser every call is a no-op.
+// Only active inside the Snipset Android app; in a browser every call is a no-op.
 
 const cap = () => window.Capacitor;
 export const isNative = () => !!(cap() && cap().isNativePlatform && cap().isNativePlatform());

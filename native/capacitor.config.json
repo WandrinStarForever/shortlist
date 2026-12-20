@@ -1,11 +1,17 @@
 {
-  "appId": "com.wandrinstar.snipbook",
-  "appName": "Snipbook",
+  "appId": "app.snipset",
+  "appName": "Snipset",
   "webDir": "www",
   "server": {
-    "url": "https://wandrinstarforever.github.io/shortlist/",
+    "url": "https://snipset.app/",
     "androidScheme": "https",
-    "allowNavigation": ["wandrinstarforever.github.io", "*.supabase.co"]
+    "allowNavigation": [
+      "snipset.app",
+      "wandrinstarforever.github.io",
+      "*.supabase.co"
+    ]
   },
-  "android": { "allowMixedContent": false }
+  "android": {
+    "allowMixedContent": false
+  }
 }

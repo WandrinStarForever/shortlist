@@ -8,10 +8,10 @@ def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
 android {
-    namespace = "com.wandrinstar.snipbook"
+    namespace = "app.snipset"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "com.wandrinstar.snipbook"
+        applicationId "app.snipset"
         minSdkVersion rootProject.ext.minSdkVersion
         versionCode Integer.parseInt(System.getenv('GITHUB_RUN_NUMBER') ?: '1')
         versionName "0.1.${System.getenv('GITHUB_RUN_NUMBER') ?: '0'}"

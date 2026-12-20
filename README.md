@@ -1,6 +1,6 @@
-# Snipbook
+# Snipset
 
-_Working repo name: shortlist. The app is now called Snipbook._
+_Working repo name: shortlist. The app is called Snipset and lives at https://snipset.app._
 
 Save short videos from Facebook, YouTube, Instagram or TikTok, cut them into
 exercises with start and end times, build workouts, plan the week and play a
@@ -21,9 +21,9 @@ Share menu of other apps.
 
 ## Offline
 
-- Video files (MoveKit clips, screen recordings) are kept on the phone the first time they play (Cache API, `snipbook-videos`).
+- Video files (MoveKit clips, screen recordings) are kept on the phone the first time they play (Cache API, `snipset-videos`).
 - Each routine has **Download for offline**; Settings has **Download all exercise videos** and **Remove downloaded videos**.
 - On Wi-Fi the app quietly saves today's planned routine a few seconds after opening.
-- The app keeps a copy of your lists in IndexedDB (`snipbook-offline`), so it opens with no signal.
+- The app keeps a copy of your lists in IndexedDB (`snipset-offline`), so it opens with no signal.
 - Sets logged offline wait in a queue and sync (upsert by id) when the connection is back.
 - YouTube, Facebook, TikTok and Instagram links always need a connection.

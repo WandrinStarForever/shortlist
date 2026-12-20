@@ -1,8 +1,8 @@
 {
-  "name": "snipbook-native",
+  "name": "snipset-native",
   "private": true,
   "version": "0.1.1",
-  "description": "Android test shell for Snipbook: loads the live web app and adds Health Connect.",
+  "description": "Android test shell for Snipset: loads the live web app and adds Health Connect.",
   "scripts": { "sync": "cap sync android" },
   "dependencies": {
     "@capacitor/android": "9.2.0",

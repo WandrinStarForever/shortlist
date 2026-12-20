@@ -1,4 +1,4 @@
-package com.wandrinstar.snipbook
+package app.snipset
 
 import android.app.Activity
 import android.content.Intent
@@ -27,7 +27,7 @@ import java.time.Instant
 import java.time.ZoneId
 
 /**
- * Bridge between the Snipbook web app and Android Health Connect.
+ * Bridge between the Snipset web app and Android Health Connect.
  * Writes finished workouts as strength-training sessions and reads heart rate
  * (for example from a Fitbit, via the Google Health app) for a time window.
  */
@@ -99,7 +99,7 @@ class HealthBridgePlugin : Plugin() {
         val c = client() ?: run { call.reject("Health Connect isn't available"); return }
         val start = call.getString("start")?.let { Instant.parse(it) } ?: run { call.reject("start is required"); return }
         val end = call.getString("end")?.let { Instant.parse(it) } ?: Instant.now()
-        val id = call.getString("id") ?: "snipbook-${start.toEpochMilli()}"
+        val id = call.getString("id") ?: "snipset-${start.toEpochMilli()}"
         val version = call.getInt("version", 1)!!.toLong()
         val zone = ZoneId.systemDefault().rules
         scope.launch {

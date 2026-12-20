@@ -1,4 +1,4 @@
-package com.wandrinstar.snipbook
+package app.snipset
 
 import android.content.Intent
 import android.net.Uri
@@ -30,6 +30,6 @@ class MainActivity : BridgeActivity() {
     }
 
     companion object {
-        const val APP_URL = "https://wandrinstarforever.github.io/shortlist/"
+        const val APP_URL = "https://snipset.app/"
     }
 }

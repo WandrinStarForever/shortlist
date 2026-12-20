@@ -1,6 +1,6 @@
 {
-  "name": "Snipbook",
-  "short_name": "Snipbook",
+  "name": "Snipset",
+  "short_name": "Snipset",
   "description": "Snip workout and healthy-eating videos into a book you can play: exercises, routines, recipes and your progress.",
   "id": "./",
   "start_url": "./#home",
