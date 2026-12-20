@@ -148,6 +148,13 @@ function youtubePlayer(container, clip, opts) {
     setMuted: m => player && (m ? player.mute() : player.unMute()),
     destroy: () => { destroyed = true; clearInterval(timer); try { player && player.destroy(); } catch {} },
   };
+  // Report the video's length once (YouTube knows it after the player is ready).
+  let told = false;
+  const tellDuration = () => {
+    if (told || !opts.onDuration || !player || !player.getDuration) return;
+    const d = player.getDuration();
+    if (d > 0) { told = true; opts.onDuration(d); }
+  };
   loadYouTube().then(YT => {
     if (destroyed) return;
     player = new YT.Player(el, {
@@ -157,8 +164,9 @@ function youtubePlayer(container, clip, opts) {
         autoplay: opts.autoplay ? 1 : 0, mute: opts.muted ? 1 : 0, controls: 1,
       },
       events: {
-        onReady: e => { if (opts.muted) e.target.mute(); if (opts.autoplay) e.target.playVideo(); },
+        onReady: e => { if (opts.muted) e.target.mute(); if (opts.autoplay) e.target.playVideo(); tellDuration(); },
         onStateChange: e => {
+          if (e.data === YT.PlayerState.PLAYING) tellDuration();
           if (e.data === YT.PlayerState.ENDED && opts.loop) { player.seekTo(start, true); player.playVideo(); }
         },
       },
@@ -254,6 +262,7 @@ function filePlayer(container, clip, opts) {
   const timer = setInterval(onTime, 100);
   v.addEventListener('ended', () => { if (opts.loop) { v.currentTime = start; v.play().catch(() => {}); } });
   v.addEventListener('loadedmetadata', () => {
+    if (opts.onDuration && isFinite(v.duration) && v.duration > 0) opts.onDuration(v.duration);
     if (start) v.currentTime = start;
     if (opts.autoplay) v.play().catch(() => { v.muted = true; v.play().catch(() => {}); });
   });

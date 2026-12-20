@@ -39,7 +39,31 @@ async function resolveFile(path) {
   if (!url) toast(navigator.onLine ? 'Couldn\u2019t load the video file' : 'This video isn\u2019t saved on your phone yet');
   return url;
 }
-const mountPlayer = (el, clip, opts = {}) => mountRaw(el, clip, { ...opts, resolveFile });
+const mountPlayer = (el, clip, opts = {}) => mountRaw(el, clip, { ...opts, resolveFile, onDuration: d => noteDuration(clip, d) });
+// Remember a video's length the first time a player reports it, so lists can show times.
+const isLoopClip = c => /^movekit\//.test(c.storage_path || '');
+function noteDuration(clip, d) {
+  const sec = Math.round(d);
+  if (isLoopClip(clip)) return;
+  if (!sec || (clip.duration_sec != null && Math.abs(clip.duration_sec - sec) < 2)) return;
+  clip.duration_sec = sec;
+  if (!canEdit(clip) || S.offline) return;
+  sb.from('clips').update({ duration_sec: sec }).eq('id', clip.id).then(() => {}, () => {});
+}
+// Length of a chosen video file, read before uploading.
+function fileDuration(file) {
+  return new Promise(resolve => {
+    try {
+      const v = document.createElement('video'), url = URL.createObjectURL(file);
+      const done = d => { URL.revokeObjectURL(url); resolve(d); };
+      v.preload = 'metadata'; v.muted = true;
+      v.onloadedmetadata = () => done(isFinite(v.duration) && v.duration > 0 ? Math.round(v.duration) : null);
+      v.onerror = () => done(null);
+      setTimeout(() => done(null), 8000);
+      v.src = url;
+    } catch { resolve(null); }
+  });
+}
 
 // Compress if needed, upload to private storage, and make a thumbnail.
 async function uploadVideoFile(file, status = () => {}) {
@@ -168,13 +192,22 @@ document.addEventListener('input', e => {
   const m = Number(box.querySelector('[name=tmin]').value) || 0, sx = Number(box.querySelector('[name=tsec]').value) || 0;
   box.querySelector('[name=seconds]').value = m || sx ? String(m * 60 + sx) : '';
 });
-// Time of a video's exercises: each one's set time, or the part of the video it uses.
+// How long an exercise takes, without sets: its own time, else the part of the
+// video it uses, else the whole video's length when it plays the whole video.
+function exWorkSecs(ex) {
+  if (!ex) return 0;
+  if (ex.seconds) return ex.seconds;
+  const clip = ex.clip_id && byId(S.clips, ex.clip_id);
+  // Built-in animations are short loops, so their length says nothing about the exercise.
+  const len = clip && !isLoopClip(clip) && clip.duration_sec;
+  if (ex.end_sec != null) return Math.max(0, ex.end_sec - (ex.start_sec || 0));
+  if (len) return Math.max(0, len - (ex.start_sec || 0));
+  return 0;
+}
+// Time of a video's exercises (each side counted twice).
 function clipTime(c) {
   let t = 0;
-  for (const ex of S.exercises.filter(e => e.clip_id === c.id)) {
-    const seg = ex.end_sec != null ? ex.end_sec - (ex.start_sec || 0) : 0;
-    t += (ex.seconds || (seg > 0 ? seg : 0)) * (ex.each_side ? 2 : 1);
-  }
+  for (const ex of S.exercises.filter(e => e.clip_id === c.id)) t += exWorkSecs(ex) * (ex.each_side ? 2 : 1);
   return Math.round(t);
 }
 function exDose(x) {
@@ -818,8 +851,7 @@ function workoutStats(w) {
   let secs = 0;
   for (const i of items) {
     const ex = byId(S.exercises, i.exercise_id) || {};
-    const seg = ex.end_sec != null ? ex.end_sec - (ex.start_sec || 0) : 0;
-    const work = i.seconds || ex.seconds || (seg > 0 ? seg : 0) || (i.reps || ex.reps || 10) * 3;
+    const work = i.seconds || exWorkSecs(ex) || (i.reps || ex.reps || 10) * 3;
     secs += (i.sets || 1) * (work * (ex.each_side ? 2 : 1) + (i.rest_seconds || 0));
   }
   return { count: items.length, mins: Math.max(1, Math.round(secs / 60)) };
@@ -1399,10 +1431,12 @@ function openAddSheet(prefill = {}) {
         if (file) {
           try { up = await uploadVideoFile(file, msg => (btn.textContent = msg)); }
           catch (err) { toast(err.message); btn.disabled = false; btn.textContent = 'Save'; return; }
+          up.duration = await fileDuration(file);
         }
         const clip = await q(sb.from('clips').insert({
           url: p.url, platform: p.platform, video_id: p.videoId,
           storage_path: up ? up.path : null,
+          ...(up && up.duration ? { duration_sec: up.duration } : {}),
           title: form.title.value.trim() || null,
           thumbnail_url: (info && info.image) || p.thumbnail || (up && up.thumb) || null,
           category: form.category.value,
@@ -1519,6 +1553,8 @@ async function attachFile(clip, f, statusEl) {
     const up = await uploadVideoFile(f, say);
     const old = clip.storage_path;
     const patch = { storage_path: up.path };
+    const dur = await fileDuration(f);
+    if (dur) patch.duration_sec = dur;
     if (!clip.thumbnail_url && up.thumb) patch.thumbnail_url = up.thumb;
     await q(sb.from('clips').update(patch).eq('id', clip.id));
     Object.assign(clip, patch);
