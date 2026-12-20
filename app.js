@@ -856,6 +856,11 @@ function renderLibrary(cat, folderId) {
   const activeFolder = folderId && folders.some(f => f.id === folderId) ? folderId : null;
   let list = active === 'All' ? myClips() : myClips().filter(c => c.category === active);
   if (activeFolder) list = list.filter(c => c.folder_id === activeFolder);
+  // Where the videos come from: the household's own, or examples picked by Snipset.
+  const hasStock = myClips().some(c => c.is_stock);
+  const src = hasStock ? (localStorage.getItem('libSource') || 'all') : 'all';
+  if (src === 'household') list = list.filter(c => !c.is_stock);
+  if (src === 'snipset') list = list.filter(c => c.is_stock);
   const hrefFor = (c, f) => '#library' + (c && c !== 'All' ? '/' + encodeURIComponent(c) + (f ? '/' + f : '') : '');
 
   let body;
@@ -890,12 +895,15 @@ function renderLibrary(cat, folderId) {
       ${folders.map(f => `<a class="chip small-chip ${f.id === activeFolder ? 'active' : ''}" href="${hrefFor(active, f.id)}">${esc(f.name)}</a>`).join('')}
       ${picking ? '' : '<button class="chip small-chip" id="manage-folders">Folders\u2026</button>'}
     </div>` : ''}
+    ${hasStock ? `<div class="seg src-seg" role="group" aria-label="Show videos from">
+      ${[['all', 'All videos'], ['household', 'Household'], ['snipset', 'Snipset']].map(([k, l]) => `<button data-src="${k}" class="${src === k ? 'on' : ''}">${l}</button>`).join('')}</div>` : ''}
     ${picking ? '<p class="muted small" style="margin:6px 2px 0">Tap the videos you want in this routine. Switch categories and folders as you go.</p>' : ''}
     ${body}
     ${picking ? `<div class="pick-bar"><span><b id="pick-count">${S.picking.size}</b> picked</span>
       <button class="btn accent" id="pick-done" ${S.picking.size ? '' : 'disabled'}>Make routine</button></div>` : ''}`;
 
   view.querySelectorAll('[data-view]').forEach(b => b.onclick = () => { localStorage.setItem('libView', b.dataset.view); renderLibrary(cat, folderId); });
+  view.querySelectorAll('[data-src]').forEach(b => b.onclick = () => { localStorage.setItem('libSource', b.dataset.src); renderLibrary(cat, folderId); });
   view.querySelectorAll('.clip-row[data-path]').forEach(async r => {
     if (await OFF.isVideoSaved(r.dataset.path)) { const b = r.querySelector('.off-badge'); if (b) b.hidden = false; }
   });
@@ -1121,6 +1129,7 @@ function buildRoutineSheet() {
     <form class="stack" id="br">
       <p class="muted small" style="margin:0">${nEx} exercise${nEx === 1 ? '' : 's'}${clips.length ? ` (${clips.length} from video${clips.length === 1 ? '' : 's'})` : ''}</p>
       ${routineTargetHTML()}
+      ${folderFieldHTML('', 'data-show="new"')}
       <div class="fields-2">
         <label class="field">Sets (all)<input class="input" name="sets" type="number" inputmode="numeric" min="1" value="${DEF}"></label>
         <label class="field">Rest between sets (s)<input class="input" name="rest" type="number" inputmode="numeric" min="0" value="30"></label>
@@ -1164,7 +1173,8 @@ function buildRoutineSheet() {
         let wid = f.workout.value;
         if (wid === '__new') {
           const name = f.newname.value.trim(); if (!name) { btn.disabled = false; return toast('Give the routine a name'); }
-          const w = await q(sb.from('workouts').insert({ name }).select().single()); S.workouts.push(w); wid = w.id;
+          const folder = f.folder.value.trim();
+          const w = await q(sb.from('workouts').insert(folder ? { name, folder } : { name }).select().single()); S.workouts.push(w); wid = w.id;
         }
         for (const r of rows) {
           if (r.ex) continue;
@@ -1682,19 +1692,44 @@ function renderWorkouts() {
   setTitle('Routines', '<button class="btn secondary" id="new-w">+ New</button>');
   const mine = S.workouts.filter(w => !w.is_stock), examples = S.workouts.filter(w => w.is_stock);
   view.innerHTML = (examples.length && mine.length ? '<h2 style="margin-top:0">Your household</h2>' : '') + (mine.length
-    ? `<div class="stack">${mine.map(w => workoutCard(w, true)).join('')}</div>`
+    ? routineGroupsHTML(mine, 'h')
     : `<div class="card empty"><strong>No routines yet</strong>Tap + New, pick the exercises you want, then name your routine.</div>`)
     + (examples.length ? `<h2>Examples from Snipset</h2>
       <p class="muted small" style="margin-top:-4px">Use one as it is, or copy it and make it your own.</p>
-      <div class="stack">${examples.map(w => workoutCard(w, true)).join('')}</div>` : '');
+      ${routineGroupsHTML(examples, 's')}` : '');
+  view.querySelectorAll('details.r-folder').forEach(d => d.ontoggle = () => {
+    d.open ? openRoutineFolders.add(d.dataset.key) : openRoutineFolders.delete(d.dataset.key);
+    try { localStorage.setItem('openRoutineFolders', JSON.stringify([...openRoutineFolders])); } catch {}
+  });
   $('#new-w').onclick = () => startPick(null);
 }
+
+// Routine folders: a routine's "folder" groups it on the Routines page.
+// Folders show as rows that open and close; routines without one come after them.
+let openRoutineFolders;
+try { openRoutineFolders = new Set(JSON.parse(localStorage.getItem('openRoutineFolders') || '[]')); } catch { openRoutineFolders = new Set(); }
+const folderName = w => (w.folder || '').trim();
+const routineFolderNames = () => [...new Set(S.workouts.map(folderName).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+function routineGroupsHTML(list, section) {
+  const names = [...new Set(list.map(folderName).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const loose = list.filter(w => !folderName(w));
+  return names.map(n => {
+    const ws = list.filter(w => folderName(w) === n), key = section + ':' + n;
+    return `<details class="r-folder" data-key="${esc(key)}" ${openRoutineFolders.has(key) ? 'open' : ''}>
+      <summary><span class="r-folder-icon" aria-hidden="true">\u{1F4C1}</span><span class="title">${esc(n)}</span>
+        <span class="muted small">${ws.length} routine${ws.length === 1 ? '' : 's'}</span></summary>
+      <div class="stack">${ws.map(w => workoutCard(w, true)).join('')}</div></details>`;
+  }).join('') + (loose.length ? `<div class="stack"${names.length ? ' style="margin-top:10px"' : ''}>${loose.map(w => workoutCard(w, true)).join('')}</div>` : '');
+}
+const folderFieldHTML = (value = '', extra = '') => `<label class="field" ${extra}>Folder (optional)
+  <input class="input" name="folder" list="r-folders" value="${esc(value)}" placeholder="e.g. Core, Stretching, Travel" autocomplete="off">
+  <datalist id="r-folders">${routineFolderNames().map(n => `<option value="${esc(n)}">`).join('')}</datalist></label>`;
 
 function renderWorkout(id) {
   const w = byId(S.workouts, id);
   if (!w) { location.hash = '#workouts'; return; }
   const editable = canEdit(w);
-  setTitle(w.name, editable ? `<button class="icon-btn" id="w-edit" aria-label="Rename or delete">${ICON.edit}</button>` : '');
+  setTitle(w.name, editable ? `<button class="icon-btn" id="w-edit" aria-label="Rename, move to a folder or delete">${ICON.edit}</button>` : '');
   const items = S.items.filter(i => i.workout_id === id).sort((a, b) => a.position - b.position);
   const days = new Set(S.schedule.filter(s => s.workout_id === id).map(s => s.day_of_week));
   const st = workoutStats(w);
@@ -1745,7 +1780,7 @@ function renderWorkout(id) {
     const msg = on
       ? `Show "${w.name}" to everyone as an example routine?` + (exs.length ? ` Its ${exs.length} household exercise${exs.length === 1 ? '' : 's'}${cls.length ? ' and their videos' : ''} become built-in too, so only you can edit them.` : '')
       : `Move "${w.name}" back to your household routines? Other households will stop seeing it.`;
-    if (!confirm(msg)) return;
+    if (!(await confirmSheet(msg, on ? 'Make it an example' : 'Move it back'))) return;
     pubBtn.disabled = true;
     try {
       if (on) {
@@ -1759,7 +1794,7 @@ function renderWorkout(id) {
   const copyBtn = $('#w-copy');
   if (copyBtn) copyBtn.onclick = async () => {
     copyBtn.disabled = true;
-    const nw = await q(sb.from('workouts').insert({ name: w.name, notes: w.notes || null }).select().single());
+    const nw = await q(sb.from('workouts').insert(w.folder ? { name: w.name, notes: w.notes || null, folder: w.folder } : { name: w.name, notes: w.notes || null }).select().single());
     const rows = items.map(({ id: _id, workout_id: _w, ...rest }) => ({ ...rest, workout_id: nw.id }));
     const added = rows.length ? await q(sb.from('workout_items').insert(rows).select()) : [];
     S.workouts.push(nw); S.items.push(...added);
@@ -1767,11 +1802,14 @@ function renderWorkout(id) {
   };
   if (editable) $('#w-edit').onclick = () => openSheet(`<h3>Workout</h3>
     <form class="stack" id="wf"><label class="field">Name<input class="input" name="name" value="${esc(w.name)}" required></label>
+    ${folderFieldHTML(w.folder || '')}
+    <p class="small muted" style="margin:-6px 0 0">Pick a folder or type a new name. Leave it empty to keep the routine outside folders.</p>
     <button class="btn block" type="submit">Save</button>
     <button class="btn danger block" type="button" id="del-w">Delete workout</button></form>`, sh => {
     sh.querySelector('#wf').onsubmit = async e => {
       e.preventDefault(); const name = e.target.name.value.trim();
-      await q(sb.from('workouts').update({ name }).eq('id', w.id)); w.name = name; closeSheet(); route();
+      const folder = e.target.folder.value.trim() || null;
+      await q(sb.from('workouts').update({ name, folder }).eq('id', w.id)); w.name = name; w.folder = folder; closeSheet(); route();
     };
     sh.querySelector('#del-w').onclick = async () => {
       if (!(await confirmSheet(`Delete \u201c${w.name}\u201d? Your saved videos stay.`))) return;
@@ -1804,7 +1842,7 @@ function renderWorkout(id) {
     $('#add-items-top').onclick = () => pickExercisesSheet(id);
     view.querySelectorAll('[data-rm]').forEach(b => b.onclick = async () => {
       const it = byId(S.items, b.dataset.rm), ex = it && byId(S.exercises, it.exercise_id);
-      if (!it || !confirm(`Remove ${ex ? ex.name : 'this exercise'} from the routine?`)) return;
+      if (!it || !(await confirmSheet(`Remove ${ex ? ex.name : 'this exercise'} from the routine?`, 'Remove'))) return;
       b.disabled = true;
       try {
         await q(sb.from('workout_items').delete().eq('id', it.id));
