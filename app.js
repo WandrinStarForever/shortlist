@@ -1670,7 +1670,7 @@ async function addItems(workoutId, exs) {
 function renderWorkouts() {
   setTitle('Routines', '<button class="btn secondary" id="new-w">+ New</button>');
   const mine = S.workouts.filter(w => !w.is_stock), examples = S.workouts.filter(w => w.is_stock);
-  view.innerHTML = (mine.length
+  view.innerHTML = (examples.length && mine.length ? '<h2 style="margin-top:0">Your household</h2>' : '') + (mine.length
     ? `<div class="stack">${mine.map(w => workoutCard(w, true)).join('')}</div>`
     : `<div class="card empty"><strong>No routines yet</strong>Tap + New, pick the exercises you want, then name your routine.</div>`)
     + (examples.length ? `<h2>Examples from Snipset</h2>
@@ -1691,6 +1691,7 @@ function renderWorkout(id) {
     ${w.is_stock ? `<div class="card stock-note">${STOCK_BADGE} <span>An example routine from Snipset.${editable ? ' You can edit it as admin.' : ' Copy it to change the exercises, sets or rest.'}</span></div>` : ''}
     ${items.length ? `<a class="btn accent big block" href="#play/${w.id}">${ICON.play} Start workout · ~${st.mins} min</a>` : ''}
     ${w.is_stock ? '<button class="btn secondary block" id="w-copy" style="margin-top:8px">Copy to my routines</button>' : ''}
+    ${S.isAdmin && (!w.is_stock || w.household_id) ? `<button class="btn secondary block" id="w-publish" style="margin-top:8px">${w.is_stock ? 'Move back to household routines' : 'Make it a Snipset example'}</button>` : ''}
     ${workoutPaths(id).length ? `<button class="btn secondary block" id="w-offline" style="margin-top:8px">\u2B07 Download for offline</button>` : ''}
     <h2>Days</h2>
     <div class="chips">${DAYS.map((d, i) => `<button class="chip ${days.has(i) ? 'active' : ''}" data-day="${i}">${d.slice(0, 3)}</button>`).join('')}</div>
@@ -1721,6 +1722,27 @@ function renderWorkout(id) {
     offlineStatus(paths).then(n => { if (n === paths.length && offBtn.isConnected) offBtn.textContent = '\u2713 Saved for offline'; });
     offBtn.onclick = () => downloadVideos(paths, offBtn, '\u2713 Saved for offline');
   }
+  const pubBtn = $('#w-publish');
+  if (pubBtn) pubBtn.onclick = async () => {
+    const on = !w.is_stock;
+    // Everyone needs to see the routine's exercises and videos too, so any of
+    // the household's own ones in it become built-in as well.
+    const exs = items.map(it => byId(S.exercises, it.exercise_id)).filter(x => x && !x.is_stock);
+    const cls = exs.map(x => byId(S.clips, x.clip_id)).filter(c => c && !c.is_stock);
+    const msg = on
+      ? `Show "${w.name}" to everyone as an example routine?` + (exs.length ? ` Its ${exs.length} household exercise${exs.length === 1 ? '' : 's'}${cls.length ? ' and their videos' : ''} become built-in too, so only you can edit them.` : '')
+      : `Move "${w.name}" back to your household routines? Other households will stop seeing it.`;
+    if (!confirm(msg)) return;
+    pubBtn.disabled = true;
+    try {
+      if (on) {
+        for (const c of cls) { await q(sb.from('clips').update({ is_stock: true }).eq('id', c.id)); c.is_stock = true; }
+        for (const x of exs) { await q(sb.from('exercises').update({ is_stock: true }).eq('id', x.id)); x.is_stock = true; }
+      }
+      await q(sb.from('workouts').update({ is_stock: on }).eq('id', w.id)); w.is_stock = on;
+      toast(on ? 'Now a Snipset example' : 'Back in your household routines'); route();
+    } catch { pubBtn.disabled = false; }
+  };
   const copyBtn = $('#w-copy');
   if (copyBtn) copyBtn.onclick = async () => {
     copyBtn.disabled = true;
