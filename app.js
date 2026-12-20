@@ -168,18 +168,18 @@ async function loadAll() {
     if (!snap) throw e;
     await readQueue();
     Object.assign(S, { cats: snap.cats, clips: snap.clips, exercises: snap.exercises, workouts: snap.workouts,
-      items: snap.items, schedule: snap.schedule, folders: snap.folders, logs: snap.logs, loaded: true, offline: true });
+      items: snap.items, schedule: snap.schedule, folders: snap.folders, logs: snap.logs, members: snap.members || [], loaded: true, offline: true });
     mergeQueued();
   }
   updateOfflineBar();
 }
 function snapshot() {
-  const { cats, clips, exercises, workouts, items, schedule, folders, logs } = S;
-  OFF.saveSnapshot({ cats, clips, exercises, workouts, items, schedule, folders, logs });
+  const { cats, clips, exercises, workouts, items, schedule, folders, logs, members } = S;
+  OFF.saveSnapshot({ cats, clips, exercises, workouts, items, schedule, folders, logs, members });
 }
 async function loadOnline() {
   await flushQueue();
-  const [cats, clips, exercises, workouts, items, schedule, folders, logs, exClips, admin] = await Promise.all([
+  const [cats, clips, exercises, workouts, items, schedule, folders, logs, exClips, admin, members] = await Promise.all([
     sb.from('categories').select('*').order('position'),
     sb.from('clips').select('*').order('created_at', { ascending: false }),
     sb.from('exercises').select('*').order('created_at'),
@@ -190,6 +190,7 @@ async function loadOnline() {
     sb.from('set_logs').select('*').order('performed_at', { ascending: false }).limit(5000),
     sb.from('exercise_clips').select('*'),
     sb.rpc('is_admin'),
+    sb.from('household_members').select('*'),
   ]);
   const err = [cats, clips, exercises, workouts, items, schedule, folders, logs].find(r => r.error);
   // Household's own videos for built-in exercises (older databases without the table just skip this).
@@ -198,6 +199,7 @@ async function loadOnline() {
     if (ex) { ex.clip_id = o.clip_id; if (o.start_sec != null) ex.start_sec = o.start_sec; ex._ownVideo = true; }
   }
   S.isAdmin = !admin.error && admin.data === true;
+  S.members = members && !members.error ? members.data : [];
   if (err) throw err.error;
   S.folders = folders.data;
   S.logs = logs.data;
@@ -790,12 +792,21 @@ function workoutStats(w) {
   }
   return { count: items.length, mins: Math.max(1, Math.round(secs / 60)) };
 }
+// "by you" / "by Mervi" for routines in a household with more than one person.
+function madeBy(w) {
+  if (w.is_stock || !w.created_by || !S.members || S.members.length < 2) return '';
+  const me = S.session && S.session.user && S.session.user.id;
+  if (w.created_by === me) return 'by you';
+  const m = S.members.find(x => x.user_id === w.created_by);
+  return m && m.display_name ? `by ${m.display_name}` : '';
+}
 function workoutCard(w, withStart) {
   const st = workoutStats(w);
+  const by = madeBy(w);
   return `<div class="item">
     <a class="grow" href="#workout/${w.id}" style="color:inherit;text-decoration:none">
       <div class="title">${esc(w.name)} ${w.is_stock ? STOCK_BADGE : ''}</div>
-      <div class="sub">${st.count} exercise${st.count === 1 ? '' : 's'} · about ${st.mins} min</div>
+      <div class="sub">${st.count} exercise${st.count === 1 ? '' : 's'} · about ${st.mins} min${by ? ` · ${by}` : ''}</div>
     </a>
     ${withStart && st.count ? `<a class="btn accent" href="#play/${w.id}">${ICON.play} Start</a>` : ''}
   </div>`;
