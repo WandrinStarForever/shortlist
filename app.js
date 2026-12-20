@@ -159,6 +159,16 @@ function stopPlayer() {
   if (S.player) { try { S.player.destroy(); } catch {} S.player = null; }
 }
 
+// A thumbnail that fails to load (busy network, many at once) is tried again a few times.
+document.addEventListener('error', e => {
+  const img = e.target;
+  if (!img || img.tagName !== 'IMG' || !img.closest('.mini, .thumb')) return;
+  const n = Number(img.dataset.retry || 0);
+  if (n >= 4) return;
+  img.dataset.retry = String(n + 1);
+  const base = img.dataset.src0 || (img.dataset.src0 = img.src);
+  setTimeout(() => { if (img.isConnected) img.src = base + (base.includes('?') ? '&' : '?') + 'r=' + (n + 1); }, 800 * (n + 1) * (n + 1));
+}, true);
 function thumbFor(clip) {
   return clip.thumbnail_url || (clip.platform === 'youtube' && clip.video_id ? `https://i.ytimg.com/vi/${clip.video_id}/hqdefault.jpg` : null);
 }
