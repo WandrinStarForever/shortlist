@@ -417,3 +417,6 @@ details.r-folder .item { box-shadow: none; background: var(--bg, #f6f4ef); }
 .time-in { display: flex; align-items: center; gap: 6px; }
 .time-in .input { flex: 1; min-width: 0; text-align: center; }
 .time-in span { font-weight: 700; }
+
+.notes-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; min-height: 36px; }
+.notes-bar .btn { padding: 6px 16px; min-height: 0; }

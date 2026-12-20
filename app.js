@@ -1509,7 +1509,9 @@ function renderClip(id) {
         ${exs.length ? '<button class="btn block" id="to-workout">Add to a workout</button>' : ''}
       </div>` : ''}
     <h2>Notes</h2>
-    <textarea class="input" id="notes" ${clipLocked ? 'readonly' : ''} placeholder="${clip.category === 'Recipes' ? 'Ingredients, oven temperature, changes you made…' : 'Anything to remember'}">${esc(clip.notes || '')}</textarea>`;
+    <textarea class="input" id="notes" ${clipLocked ? 'readonly' : ''} placeholder="${clip.category === 'Recipes' ? 'Ingredients, oven temperature, changes you made…' : 'Anything to remember'}">${esc(clip.notes || '')}</textarea>
+    ${clipLocked ? '' : `<div class="notes-bar"><span class="small muted" id="notes-status">Notes save automatically.</span>
+      <button class="btn secondary" id="notes-save" hidden>Save</button></div>`}`;
 
   const needsFile = clip.platform === 'facebook' && !clip.storage_path;
   if (needsFile && !S.tryEmbed.has(clip.id)) {
@@ -1528,11 +1530,30 @@ function renderClip(id) {
 
   if (!clipLocked) $('#clip-edit').onclick = () => editClipSheet(clip);
   $('#attach').onchange = e => attachFile(clip, e.target.files[0], $('#attach-status'));
-  const notes = $('#notes');
-  notes.onchange = async () => {
-    clip.notes = notes.value;
-    await q(sb.from('clips').update({ notes: notes.value }).eq('id', clip.id), 'Notes saved');
+  // Notes save by themselves a moment after typing stops (and when leaving the box);
+  // the Save button shows while there are changes, for anyone who'd rather tap it.
+  const notes = $('#notes'), nStatus = $('#notes-status'), nSave = $('#notes-save');
+  let nTimer = null, saved = clip.notes || '';
+  const saveNotes = async () => {
+    clearTimeout(nTimer);
+    const val = notes.value;
+    if (val === saved || clipLocked) return;
+    if (nStatus) nStatus.textContent = 'Saving\u2026';
+    try {
+      await q(sb.from('clips').update({ notes: val }).eq('id', clip.id));
+      clip.notes = val; saved = val;
+      if (notes.value === val) { if (nSave) nSave.hidden = true; if (nStatus) nStatus.textContent = '\u2713 Saved'; }
+    } catch { if (nStatus) nStatus.textContent = 'Not saved yet. Tap Save to try again.'; }
   };
+  if (!clipLocked) {
+    notes.oninput = () => {
+      if (nSave) nSave.hidden = notes.value === saved;
+      if (nStatus) nStatus.textContent = 'Unsaved changes';
+      clearTimeout(nTimer); nTimer = setTimeout(saveNotes, 1500);
+    };
+    notes.onblur = saveNotes;
+    if (nSave) nSave.onclick = saveNotes;
+  }
   view.querySelectorAll('[data-preview]').forEach(b => b.onclick = () => {
     const ex = byId(S.exercises, b.dataset.preview);
     stopPlayer();
