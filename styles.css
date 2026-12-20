@@ -398,3 +398,8 @@ form.locked input, form.locked select { opacity: .75; }
 .br-row { gap: 8px; }
 .br-sets { display: flex; align-items: center; gap: 6px; }
 .br-sets .input { width: 56px; padding: 8px 6px; text-align: center; }
+
+.ex-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ex-head .btn { padding: 8px 14px; min-height: 0; }
+.rm-item { color: #9b3b3b; width: 36px; }
+.rm-item svg { width: 20px; height: 20px; }

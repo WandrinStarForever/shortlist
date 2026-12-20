@@ -1706,7 +1706,8 @@ function renderWorkout(id) {
     ${workoutPaths(id).length ? `<button class="btn secondary block" id="w-offline" style="margin-top:8px">\u2B07 Download for offline</button>` : ''}
     <h2>Days</h2>
     <div class="chips">${DAYS.map((d, i) => `<button class="chip ${days.has(i) ? 'active' : ''}" data-day="${i}">${d.slice(0, 3)}</button>`).join('')}</div>
-    <h2>Exercises</h2>
+    <div class="ex-head"><h2>Exercises</h2>${editable ? '<button class="btn secondary" id="add-items-top">+ Add</button>' : ''}</div>
+    ${editable && items.length ? '<p class="small muted" style="margin:-4px 0 8px">Tap an exercise to change its sets, reps or rest. Use the arrows to reorder, or the bin to remove it.</p>' : ''}
     <div class="list">
       ${items.map((it, idx) => {
         const ex = byId(S.exercises, it.exercise_id) || { name: '(deleted)' };
@@ -1722,6 +1723,7 @@ function renderWorkout(id) {
             <button class="icon-btn" data-move="${it.id}:-1" ${idx === 0 ? 'disabled' : ''} aria-label="Move up">${ICON.up}</button>
             <button class="icon-btn" data-move="${it.id}:1" ${idx === items.length - 1 ? 'disabled' : ''} aria-label="Move down">${ICON.down}</button>
           </div>
+          ${editable ? `<button class="icon-btn rm-item" data-rm="${it.id}" aria-label="Remove ${esc(ex.name)} from this routine">${ICON.trash}</button>` : ''}
         </div>`;
       }).join('') || '<p class="muted">No exercises yet.</p>'}
     </div>
@@ -1799,6 +1801,21 @@ function renderWorkout(id) {
   if (editable) {
     view.querySelectorAll('[data-item]').forEach(b => b.onclick = () => itemSheet(byId(S.items, b.dataset.item)));
     $('#add-items').onclick = () => pickExercisesSheet(id);
+    $('#add-items-top').onclick = () => pickExercisesSheet(id);
+    view.querySelectorAll('[data-rm]').forEach(b => b.onclick = async () => {
+      const it = byId(S.items, b.dataset.rm), ex = it && byId(S.exercises, it.exercise_id);
+      if (!it || !confirm(`Remove ${ex ? ex.name : 'this exercise'} from the routine?`)) return;
+      b.disabled = true;
+      try {
+        await q(sb.from('workout_items').delete().eq('id', it.id));
+        S.items = S.items.filter(x => x !== it);
+        const rest = S.items.filter(i => i.workout_id === id).sort((a, c) => a.position - c.position);
+        const moved = rest.filter((x, k) => x.position !== k);
+        rest.forEach((x, k) => (x.position = k));
+        await Promise.all(moved.map(x => sb.from('workout_items').update({ position: x.position }).eq('id', x.id)));
+        toast('Removed'); route();
+      } catch { b.disabled = false; }
+    });
   } else {
     view.querySelectorAll('[data-item]').forEach(b => b.onclick = () => {
       const it = byId(S.items, b.dataset.item), ex = it && byId(S.exercises, it.exercise_id);
