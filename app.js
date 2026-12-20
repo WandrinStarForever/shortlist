@@ -179,7 +179,7 @@ function snapshot() {
 }
 async function loadOnline() {
   await flushQueue();
-  const [cats, clips, exercises, workouts, items, schedule, folders, logs] = await Promise.all([
+  const [cats, clips, exercises, workouts, items, schedule, folders, logs, exClips, admin] = await Promise.all([
     sb.from('categories').select('*').order('position'),
     sb.from('clips').select('*').order('created_at', { ascending: false }),
     sb.from('exercises').select('*').order('created_at'),
@@ -188,8 +188,16 @@ async function loadOnline() {
     sb.from('schedule').select('*').order('position'),
     sb.from('folders').select('*').order('position'),
     sb.from('set_logs').select('*').order('performed_at', { ascending: false }).limit(5000),
+    sb.from('exercise_clips').select('*'),
+    sb.rpc('is_admin'),
   ]);
   const err = [cats, clips, exercises, workouts, items, schedule, folders, logs].find(r => r.error);
+  // Household's own videos for built-in exercises (older databases without the table just skip this).
+  for (const o of (exClips.error ? [] : exClips.data)) {
+    const ex = exercises.data.find(x => x.id === o.exercise_id);
+    if (ex) { ex.clip_id = o.clip_id; if (o.start_sec != null) ex.start_sec = o.start_sec; ex._ownVideo = true; }
+  }
+  S.isAdmin = !admin.error && admin.data === true;
   if (err) throw err.error;
   S.folders = folders.data;
   S.logs = logs.data;
@@ -243,8 +251,12 @@ document.addEventListener('visibilitychange', async () => {
 const clipPathsFor = exIds => [...new Set(exIds.map(id => byId(S.exercises, id)).filter(Boolean)
   .map(ex => byId(S.clips, ex.clip_id)).filter(c => c && c.storage_path).map(c => c.storage_path))];
 const workoutPaths = wid => clipPathsFor(S.items.filter(i => i.workout_id === wid).map(i => i.exercise_id));
-// Built-in exercise animations (MoveKit) belong to the exercise list, not to "my videos".
-const myClips = () => S.clips.filter(c => !c.is_stock);
+// Built-in exercise animations (MoveKit files) belong to the exercise list, not to "my videos".
+// Built-in example links (Snipset's picks) do show in Videos, with a badge.
+const myClips = () => S.clips.filter(c => !(c.is_stock && c.storage_path));
+// Built-in items are view-only except for admins.
+const canEdit = row => !!row && (!row.is_stock || S.isAdmin);
+const STOCK_BADGE = '<span class="stock-badge">Snipset</span>';
 const allPaths = () => [...new Set(S.clips.filter(c => c.storage_path).map(c => c.storage_path))];
 
 async function downloadVideos(paths, btn, doneLabel) {
@@ -759,7 +771,7 @@ function workoutCard(w, withStart) {
   const st = workoutStats(w);
   return `<div class="item">
     <a class="grow" href="#workout/${w.id}" style="color:inherit;text-decoration:none">
-      <div class="title">${esc(w.name)}</div>
+      <div class="title">${esc(w.name)} ${w.is_stock ? STOCK_BADGE : ''}</div>
       <div class="sub">${st.count} exercise${st.count === 1 ? '' : 's'} · about ${st.mins} min</div>
     </a>
     ${withStart && st.count ? `<a class="btn accent" href="#play/${w.id}">${ICON.play} Start</a>` : ''}
@@ -793,7 +805,7 @@ function clipRow(c, picking = false) {
   return `<a class="item clip-row ${picked ? 'picked' : ''}" href="${picking ? '#' : `#clip/${c.id}`}" ${picking ? `data-pick="c:${c.id}"` : ''} ${c.storage_path ? `data-path="${esc(c.storage_path)}"` : ''}>
     ${picking ? `<span class="tick-box">${picked ? '\u2713' : ''}</span>` : ''}
     <div class="mini ${t ? '' : 'novid'}">${t ? `<img src="${esc(t)}" alt="" loading="lazy">` : ''}</div>
-    <div class="grow"><div class="title">${esc(c.title || 'Untitled video')}</div>
+    <div class="grow"><div class="title">${esc(c.title || 'Untitled video')} ${c.is_stock ? STOCK_BADGE : ''}</div>
       <div class="sub">${esc(bits.join(' \u00b7 '))}<span class="off-badge" hidden> \u00b7 \u2713 on phone</span></div></div></a>`;
 }
 const clipList = (clips, picking, style = '') => libMode() === 'compact'
@@ -1017,19 +1029,20 @@ function newCategorySheet(after) {
 // "New routine" or "Add to existing", as two buttons instead of a dropdown
 // (a dropdown right above the name box kept catching taps on phones).
 function routineTargetHTML() {
-  const any = S.workouts.length > 0;
+  const targets = S.workouts.filter(canEdit);
+  const any = targets.length > 0;
   return `<input type="hidden" name="workout" value="__new">
     ${any ? `<div class="seg target-seg"><button type="button" data-target="new">New routine</button>
       <button type="button" data-target="existing">Add to existing</button></div>` : ''}
     <label class="field" data-show="new">Routine name
       <input class="input" name="newname" placeholder="e.g. Monday core" autocomplete="off" enterkeyhint="done"></label>
-    ${any ? `<div class="list" data-show="existing">${S.workouts.map((w, i) => `<label class="item radio-row">
+    ${any ? `<div class="list" data-show="existing">${targets.map((w, i) => `<label class="item radio-row">
       <input type="radio" name="existing" value="${w.id}" ${i === 0 ? 'checked' : ''}><span class="title">${esc(w.name)}</span></label>`).join('')}</div>` : ''}`;
 }
 function wireRoutineTarget(f, mode) {
   const sh = f;
   const set = m => {
-    if (!S.workouts.length) m = 'new';
+    if (!S.workouts.some(canEdit)) m = 'new';
     sh.querySelectorAll('[data-target]').forEach(b => b.classList.toggle('on', b.dataset.target === m));
     sh.querySelectorAll('[data-show]').forEach(el => (el.hidden = el.dataset.show !== m));
     const picked = sh.querySelector('[name=existing]:checked');
@@ -1279,13 +1292,18 @@ function openAddSheet(prefill = {}) {
           category: form.category.value,
           folder_id: form.folder.value && form.folder.value !== '__new' ? form.folder.value : null,
           // A file added to a built-in exercise is that exercise's demonstration, not one of "my videos".
-          is_stock: !!(up && prefill.attachExercise && (byId(S.exercises, prefill.attachExercise) || {}).is_stock),
+          is_stock: !!(S.isAdmin && up && prefill.attachExercise && (byId(S.exercises, prefill.attachExercise) || {}).is_stock),
         }).select().single());
         S.clips.unshift(clip);
         const target = prefill.attachExercise && byId(S.exercises, prefill.attachExercise);
         if (target) {
           // Adding a video to an existing exercise from the list.
-          await q(sb.from('exercises').update({ clip_id: clip.id, start_sec: p.startHint ?? null }).eq('id', target.id));
+          if (target.is_stock && !S.isAdmin) {
+            // Your own video for a built-in exercise: kept for your household, the built-in stays as it is.
+            await q(sb.from('exercise_clips').upsert({ exercise_id: target.id, clip_id: clip.id, start_sec: p.startHint ?? null }));
+          } else {
+            await q(sb.from('exercises').update({ clip_id: clip.id, start_sec: p.startHint ?? null }).eq('id', target.id));
+          }
           target.clip_id = clip.id; target.start_sec = p.startHint ?? null;
         } else if (clip.category === 'Workout') {
           const ex = await q(sb.from('exercises').insert({
@@ -1309,15 +1327,17 @@ function renderClip(id) {
   if (!clip) { location.hash = '#library'; return; }
   setTitle(clip.title || 'Video', `
     ${clip.url ? `<a class="icon-btn" href="${esc(clip.url)}" target="_blank" rel="noopener" aria-label="Open original">${ICON.link}</a>` : ''}
-    <button class="icon-btn" id="clip-edit" aria-label="Edit">${ICON.edit}</button>`);
+    ${canEdit(clip) ? `<button class="icon-btn" id="clip-edit" aria-label="Edit">${ICON.edit}</button>` : ''}`);
   const exs = S.exercises.filter(e => e.clip_id === id);
+  const clipLocked = !canEdit(clip);
   view.innerHTML = `
     <div class="player ${clip.platform === 'youtube' && !/\/shorts\//.test(clip.url) ? 'landscape' : ''}" id="player"></div>
     <div class="row spread" style="margin-top:10px">
       <span class="muted small">${esc(clip.category)} · ${clip.storage_path ? 'your video file' : esc(clip.platform)}</span>
       <span class="muted small" id="now"></span>
     </div>
-    <div class="file-row" style="margin-top:8px" ${clip.platform === 'facebook' && !clip.storage_path ? 'hidden' : ''}>
+    ${clip.is_stock ? `<p class="small muted stock-note" style="margin-top:8px">${STOCK_BADGE} An example video picked by Snipset.</p>` : ''}
+    <div class="file-row" style="margin-top:8px" ${(clip.platform === 'facebook' && !clip.storage_path) || clipLocked ? 'hidden' : ''}>
       <label class="btn ${clip.storage_path || clip.platform === 'youtube' ? 'ghost' : 'secondary'}" style="flex:none">
         ${clip.storage_path ? 'Replace video file' : '\u{1F3AC} Use my own video file'}<input type="file" id="attach" accept="video/*" hidden></label>
       <span class="small muted" id="attach-status">${clip.storage_path || clip.platform === 'youtube' ? '' : 'If the reel won\u2019t play here, add a screen recording of it.'}</span>
@@ -1339,7 +1359,7 @@ function renderClip(id) {
         ${exs.length ? '<button class="btn block" id="to-workout">Add to a workout</button>' : ''}
       </div>` : ''}
     <h2>Notes</h2>
-    <textarea class="input" id="notes" placeholder="${clip.category === 'Recipes' ? 'Ingredients, oven temperature, changes you made…' : 'Anything to remember'}">${esc(clip.notes || '')}</textarea>`;
+    <textarea class="input" id="notes" ${clipLocked ? 'readonly' : ''} placeholder="${clip.category === 'Recipes' ? 'Ingredients, oven temperature, changes you made…' : 'Anything to remember'}">${esc(clip.notes || '')}</textarea>`;
 
   const needsFile = clip.platform === 'facebook' && !clip.storage_path;
   if (needsFile && !S.tryEmbed.has(clip.id)) {
@@ -1356,7 +1376,7 @@ function renderClip(id) {
     now.textContent = t != null ? fmtTime(t) : '';
   }, 400);
 
-  $('#clip-edit').onclick = () => editClipSheet(clip);
+  if (!clipLocked) $('#clip-edit').onclick = () => editClipSheet(clip);
   $('#attach').onchange = e => attachFile(clip, e.target.files[0], $('#attach-status'));
   const notes = $('#notes');
   notes.onchange = async () => {
@@ -1469,11 +1489,14 @@ const exFolderId = ex => ex.folder_id || (ex.clip_id && (byId(S.clips, ex.clip_i
 // Edit or create an exercise. clip may be null: exercises don't need a video.
 function exerciseSheet(clip, ex, opts = {}) {
   const isNew = !ex;
+  const locked = !isNew && !canEdit(ex);
   ex = ex || { name: '', start_sec: null, end_sec: null, reps: null, seconds: null, each_side: false, folder_id: opts.folderId || (clip && clip.folder_id) || null, equipment: opts.equipment || null };
   clip = clip || (ex.clip_id ? byId(S.clips, ex.clip_id) : null);
   const canSeek = clip && S.player && S.player.canSeek && location.hash === `#clip/${clip.id}`;
-  openSheet(`<h3>${isNew ? (clip ? 'Cut an exercise' : 'New exercise') : 'Edit exercise'}</h3>
-    <form class="stack" id="ex-form">
+  openSheet(`<h3>${isNew ? (clip ? 'Cut an exercise' : 'New exercise') : locked ? esc(ex.name) : 'Edit exercise'}</h3>
+    ${locked ? `<p class="small muted stock-note">${STOCK_BADGE} Built-in exercise. You can add your own video, log sets and use it in routines.</p>` : ''}
+    <form class="stack ${locked ? 'locked' : ''}" id="ex-form">
+      <fieldset ${locked ? 'disabled' : ''} style="all:unset;display:contents">
       <label class="field">Exercise name<input class="input" name="name" value="${esc(ex.name)}" required ${isNew ? 'autofocus' : ''}></label>
       <div class="fields-2">
         <label class="field">Muscle group<select class="input" name="folder">${workoutFolderOptions(exFolderId(ex))}</select></label>
@@ -1495,12 +1518,13 @@ function exerciseSheet(clip, ex, opts = {}) {
         <label class="field">or seconds<input class="input" name="seconds" type="number" inputmode="numeric" min="0" value="${esc(ex.seconds ?? '')}"></label>
       </div>
       <label class="toggle"><input type="checkbox" name="each_side" ${ex.each_side ? 'checked' : ''}> Each side</label>
+      </fieldset>
       ${!isNew && clip && location.hash !== `#clip/${clip.id}` ? `<a class="btn ghost" href="#clip/${clip.id}">\u25B6 Video: ${esc(clip.title || 'open')}</a>` : ''}
-      ${!isNew && !clip ? '<button class="btn secondary block" type="button" id="ex-add-video">+ Add a video to this exercise</button>' : ''}
-      <button class="btn block" type="submit">${isNew ? 'Add exercise' : 'Save'}</button>
+      ${!isNew && (!clip || (locked && !ex._ownVideo)) ? `<button class="btn secondary block" type="button" id="ex-add-video">+ Add ${clip ? 'your own' : 'a'} video to this exercise</button>` : ''}
+      ${locked ? '' : `<button class="btn block" type="submit">${isNew ? 'Add exercise' : 'Save'}</button>`}
       ${!isNew ? `<a class="btn secondary block" href="#log/${ex.id}">Log a set \u00b7 history</a>` : ''}
       ${!isNew && !opts.inWorkout ? '<button class="btn secondary block" type="button" id="ex-to-workout">Add to a workout</button>' : ''}
-      ${isNew ? '' : '<button class="btn danger block" type="button" id="del-ex">Delete exercise</button>'}
+      ${isNew || locked ? '' : '<button class="btn danger block" type="button" id="del-ex">Delete exercise</button>'}
     </form>`, sh => {
     const f = sh.querySelector('#ex-form');
     sh.querySelectorAll('[data-now]').forEach(b => b.onclick = () => {
@@ -1519,6 +1543,7 @@ function exerciseSheet(clip, ex, opts = {}) {
     };
     f.onsubmit = async e => {
       e.preventDefault();
+      if (locked) return;
       const row = collect();
       if (row.start_sec != null && row.end_sec != null && row.end_sec <= row.start_sec) return toast('End needs to be after start');
       if (isNew) {
@@ -1531,8 +1556,7 @@ function exerciseSheet(clip, ex, opts = {}) {
     };
     const addVid = sh.querySelector('#ex-add-video');
     if (addVid) addVid.onclick = async () => {
-      const row = collect();
-      await q(sb.from('exercises').update(row).eq('id', ex.id)); Object.assign(ex, row);
+      if (!locked) { const row = collect(); await q(sb.from('exercises').update(row).eq('id', ex.id)); Object.assign(ex, row); }
       openAddSheet({ attachExercise: ex.id, title: ex.name, category: 'Workout', folder_id: ex.folder_id });
     };
     const tw = sh.querySelector('#ex-to-workout');
@@ -1583,21 +1607,28 @@ async function addItems(workoutId, exs) {
 // ---------- Workouts ----------
 function renderWorkouts() {
   setTitle('Routines', '<button class="btn secondary" id="new-w">+ New</button>');
-  view.innerHTML = S.workouts.length
-    ? `<div class="stack">${S.workouts.map(w => workoutCard(w, true)).join('')}</div>`
-    : `<div class="card empty"><strong>No routines yet</strong>Tap + New, pick the exercises you want, then name your routine.</div>`;
+  const mine = S.workouts.filter(w => !w.is_stock), examples = S.workouts.filter(w => w.is_stock);
+  view.innerHTML = (mine.length
+    ? `<div class="stack">${mine.map(w => workoutCard(w, true)).join('')}</div>`
+    : `<div class="card empty"><strong>No routines yet</strong>Tap + New, pick the exercises you want, then name your routine.</div>`)
+    + (examples.length ? `<h2>Examples from Snipset</h2>
+      <p class="muted small" style="margin-top:-4px">Use one as it is, or copy it and make it your own.</p>
+      <div class="stack">${examples.map(w => workoutCard(w, true)).join('')}</div>` : '');
   $('#new-w').onclick = () => startPick(null);
 }
 
 function renderWorkout(id) {
   const w = byId(S.workouts, id);
   if (!w) { location.hash = '#workouts'; return; }
-  setTitle(w.name, `<button class="icon-btn" id="w-edit" aria-label="Rename or delete">${ICON.edit}</button>`);
+  const editable = canEdit(w);
+  setTitle(w.name, editable ? `<button class="icon-btn" id="w-edit" aria-label="Rename or delete">${ICON.edit}</button>` : '');
   const items = S.items.filter(i => i.workout_id === id).sort((a, b) => a.position - b.position);
   const days = new Set(S.schedule.filter(s => s.workout_id === id).map(s => s.day_of_week));
   const st = workoutStats(w);
   view.innerHTML = `
+    ${w.is_stock ? `<div class="card stock-note">${STOCK_BADGE} <span>An example routine from Snipset.${editable ? ' You can edit it as admin.' : ' Copy it to change the exercises, sets or rest.'}</span></div>` : ''}
     ${items.length ? `<a class="btn accent big block" href="#play/${w.id}">${ICON.play} Start workout · ~${st.mins} min</a>` : ''}
+    ${w.is_stock ? '<button class="btn secondary block" id="w-copy" style="margin-top:8px">Copy to my routines</button>' : ''}
     ${workoutPaths(id).length ? `<button class="btn secondary block" id="w-offline" style="margin-top:8px">\u2B07 Download for offline</button>` : ''}
     <h2>Days</h2>
     <div class="chips">${DAYS.map((d, i) => `<button class="chip ${days.has(i) ? 'active' : ''}" data-day="${i}">${d.slice(0, 3)}</button>`).join('')}</div>
@@ -1613,14 +1644,14 @@ function renderWorkout(id) {
             <div class="title">${esc(ex.name)}</div>
             <div class="sub">${esc(exDose({ ...it, each_side: ex.each_side }) || 'Set reps or time')} · rest ${it.rest_seconds}s</div>
           </button>
-          <div class="reorder">
+          <div class="reorder" ${editable ? '' : 'hidden'}>
             <button class="icon-btn" data-move="${it.id}:-1" ${idx === 0 ? 'disabled' : ''} aria-label="Move up">${ICON.up}</button>
             <button class="icon-btn" data-move="${it.id}:1" ${idx === items.length - 1 ? 'disabled' : ''} aria-label="Move down">${ICON.down}</button>
           </div>
         </div>`;
       }).join('') || '<p class="muted">No exercises yet.</p>'}
     </div>
-    <button class="btn secondary block" id="add-items" style="margin-top:12px">+ Add exercises</button>`;
+    ${editable ? '<button class="btn secondary block" id="add-items" style="margin-top:12px">+ Add exercises</button>' : ''}`;
 
   const offBtn = $('#w-offline');
   if (offBtn) {
@@ -1628,7 +1659,16 @@ function renderWorkout(id) {
     offlineStatus(paths).then(n => { if (n === paths.length && offBtn.isConnected) offBtn.textContent = '\u2713 Saved for offline'; });
     offBtn.onclick = () => downloadVideos(paths, offBtn, '\u2713 Saved for offline');
   }
-  $('#w-edit').onclick = () => openSheet(`<h3>Workout</h3>
+  const copyBtn = $('#w-copy');
+  if (copyBtn) copyBtn.onclick = async () => {
+    copyBtn.disabled = true;
+    const nw = await q(sb.from('workouts').insert({ name: w.name, notes: w.notes || null }).select().single());
+    const rows = items.map(({ id: _id, workout_id: _w, ...rest }) => ({ ...rest, workout_id: nw.id }));
+    const added = rows.length ? await q(sb.from('workout_items').insert(rows).select()) : [];
+    S.workouts.push(nw); S.items.push(...added);
+    toast('Copied to your routines'); location.hash = `#workout/${nw.id}`;
+  };
+  if (editable) $('#w-edit').onclick = () => openSheet(`<h3>Workout</h3>
     <form class="stack" id="wf"><label class="field">Name<input class="input" name="name" value="${esc(w.name)}" required></label>
     <button class="btn block" type="submit">Save</button>
     <button class="btn danger block" type="button" id="del-w">Delete workout</button></form>`, sh => {
@@ -1661,8 +1701,15 @@ function renderWorkout(id) {
     await Promise.all([items[i], items[j]].map(it => sb.from('workout_items').update({ position: it.position }).eq('id', it.id)));
     route();
   });
-  view.querySelectorAll('[data-item]').forEach(b => b.onclick = () => itemSheet(byId(S.items, b.dataset.item)));
-  $('#add-items').onclick = () => pickExercisesSheet(id);
+  if (editable) {
+    view.querySelectorAll('[data-item]').forEach(b => b.onclick = () => itemSheet(byId(S.items, b.dataset.item)));
+    $('#add-items').onclick = () => pickExercisesSheet(id);
+  } else {
+    view.querySelectorAll('[data-item]').forEach(b => b.onclick = () => {
+      const it = byId(S.items, b.dataset.item), ex = it && byId(S.exercises, it.exercise_id);
+      if (ex) exerciseSheet(null, ex, { inWorkout: true });
+    });
+  }
 }
 
 function itemSheet(it) {

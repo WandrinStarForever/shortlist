@@ -387,3 +387,10 @@ body.playing .play-controls {
 .pw-eye { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 44px; height: 44px;
   display: grid; place-items: center; border: 0; background: none; color: var(--ink-2); border-radius: 10px; cursor: pointer; }
 .pw-eye:focus-visible { outline: 2px solid var(--accent, #1B6B64); }
+
+/* Built-in (Snipset) items */
+.stock-badge { display: inline-block; vertical-align: middle; font-size: 11px; font-weight: 800; letter-spacing: .02em;
+  padding: 2px 7px; border-radius: 999px; background: #E3F1EF; color: #1B6B64; margin-left: 4px; }
+.stock-note { display: flex; gap: 8px; align-items: center; }
+.card.stock-note { margin-bottom: 10px; padding: 10px 12px; font-size: 14px; }
+form.locked input, form.locked select { opacity: .75; }
