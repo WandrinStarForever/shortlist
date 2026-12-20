@@ -356,6 +356,18 @@ function route() {
   }
 }
 window.addEventListener('hashchange', route);
+
+// Android back gesture (native app): close a sheet, else go back a screen; false = leave the app.
+window.snipsetBack = () => {
+  if (!$('#sheet').hidden) { closeSheet(); return true; }
+  const h = location.hash || '#home';
+  if (h === '#home' || h === '#') return false;
+  const before = location.href;
+  history.back();
+  // Nothing to go back to inside the app (opened straight on this screen): go Home.
+  setTimeout(() => { if (location.href === before) location.replace('#home'); }, 250);
+  return true;
+};
 $('#fab').onclick = () => openAddSheet();
 
 // ---------- Home ----------
