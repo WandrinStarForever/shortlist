@@ -146,11 +146,33 @@ function clipThumbHTML(clip, count) {
     ${count ? `<span class="count">${count} ex</span>` : ''}
   </div>`;
 }
+// Durations: under a minute as "45s", whole minutes as "20 min", otherwise "1:30".
+function fmtLen(sec) {
+  sec = Math.round(sec || 0);
+  if (sec < 60) return `${sec}s`;
+  return sec % 60 === 0 ? `${sec / 60} min` : `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+}
+const fmtClock = sec => sec >= 60 ? `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}` : `${sec}s`;
+// Time entry as minutes + seconds; a hidden "seconds" input keeps the total for the form.
+function timeFieldHTML(label, secs) {
+  const m = secs ? Math.floor(secs / 60) : '', sx = secs ? secs % 60 : '';
+  return `<div class="field">${label}<div class="time-in">
+      <input class="input" name="tmin" type="number" inputmode="numeric" min="0" placeholder="min" value="${m === 0 && secs ? '' : m}" aria-label="Minutes">
+      <span aria-hidden="true">:</span>
+      <input class="input" name="tsec" type="number" inputmode="numeric" min="0" placeholder="sec" value="${sx === '' ? '' : sx}" aria-label="Seconds">
+      <input type="hidden" name="seconds" value="${secs || ''}"></div></div>`;
+}
+document.addEventListener('input', e => {
+  const box = e.target.closest && e.target.closest('.time-in');
+  if (!box) return;
+  const m = Number(box.querySelector('[name=tmin]').value) || 0, sx = Number(box.querySelector('[name=tsec]').value) || 0;
+  box.querySelector('[name=seconds]').value = m || sx ? String(m * 60 + sx) : '';
+});
 function exDose(x) {
   const parts = [];
   if (x.sets && x.sets > 1) parts.push(`${x.sets} sets`);
   if (x.reps) parts.push(`${x.reps} reps`);
-  if (x.seconds) parts.push(`${x.seconds}s`);
+  if (x.seconds) parts.push(fmtLen(x.seconds));
   if (x.each_side) parts.push('each side');
   return parts.join(' · ');
 }
@@ -787,7 +809,8 @@ function workoutStats(w) {
   let secs = 0;
   for (const i of items) {
     const ex = byId(S.exercises, i.exercise_id) || {};
-    const work = i.seconds || ex.seconds || (i.reps || ex.reps || 10) * 3;
+    const seg = ex.end_sec != null ? ex.end_sec - (ex.start_sec || 0) : 0;
+    const work = i.seconds || ex.seconds || (seg > 0 ? seg : 0) || (i.reps || ex.reps || 10) * 3;
     secs += (i.sets || 1) * (work * (ex.each_side ? 2 : 1) + (i.rest_seconds || 0));
   }
   return { count: items.length, mins: Math.max(1, Math.round(secs / 60)) };
@@ -1277,7 +1300,7 @@ function openAddSheet(prefill = {}) {
       <div id="workout-bits" class="stack">
         <div class="fields-2">
           <label class="field">Reps<input class="input" name="reps" type="number" inputmode="numeric" min="0" placeholder="e.g. 12"></label>
-          <label class="field">or seconds<input class="input" name="seconds" type="number" inputmode="numeric" min="0" placeholder="e.g. 30"></label>
+          ${timeFieldHTML('or time (min : sec)', null)}
         </div>
         <label class="toggle"><input type="checkbox" name="each_side"> Each side</label>
       </div>
@@ -1598,7 +1621,7 @@ function exerciseSheet(clip, ex, opts = {}) {
       </div>` : ''}
       <div class="fields-2">
         <label class="field">Reps<input class="input" name="reps" type="number" inputmode="numeric" min="0" value="${esc(ex.reps ?? '')}"></label>
-        <label class="field">or seconds<input class="input" name="seconds" type="number" inputmode="numeric" min="0" value="${esc(ex.seconds ?? '')}"></label>
+        ${timeFieldHTML('or time (min : sec)', ex.seconds)}
       </div>
       <label class="toggle"><input type="checkbox" name="each_side" ${ex.each_side ? 'checked' : ''}> Each side</label>
       </fieldset>
@@ -1866,11 +1889,12 @@ function itemSheet(it) {
   const ex = byId(S.exercises, it.exercise_id) || {};
   openSheet(`<h3>${esc(ex.name || 'Exercise')}</h3>
     <form class="stack" id="itf">
-      <div class="fields-3">
+      <div class="fields-2">
         <label class="field">Sets<input class="input" name="sets" type="number" inputmode="numeric" min="1" value="${it.sets}"></label>
         <label class="field">Reps<input class="input" name="reps" type="number" inputmode="numeric" min="0" value="${esc(it.reps ?? '')}"></label>
-        <label class="field">or secs<input class="input" name="seconds" type="number" inputmode="numeric" min="0" value="${esc(it.seconds ?? '')}"></label>
       </div>
+      ${timeFieldHTML('or time (min : sec)', it.seconds)}
+      <p class="small muted" style="margin:-6px 0 0">For a follow-along video, set the time to the video's length, e.g. 20 : 00.</p>
       <label class="field">Rest after each set (seconds)<input class="input" name="rest" type="number" inputmode="numeric" min="0" value="${it.rest_seconds}"></label>
       <button class="btn block" type="submit">Save</button>
       <button class="btn danger block" type="button" id="rm">Remove from workout</button>
@@ -2133,14 +2157,14 @@ async function renderPlay(id) {
       els.sub.textContent = 'Rest';
       els.big.className = 'big-num rest';
       P.left = st.seconds; P.running = true;
-      els.big.textContent = `${P.left}s`;
+      els.big.textContent = fmtClock(P.left);
       els.main.textContent = 'Skip rest';
     } else {
       els.sub.textContent = `Set ${st.set} of ${st.sets}${st.ex.each_side ? ' · each side' : ''}`;
       els.big.className = 'big-num';
       if (st.seconds) {
         P.left = st.seconds; P.running = false;
-        els.big.textContent = `${P.left}s`;
+        els.big.textContent = fmtClock(P.left);
         els.main.textContent = 'Start';
       } else {
         P.running = false;
@@ -2200,7 +2224,7 @@ async function renderPlay(id) {
     const st = steps[P.i];
     if (P.left <= 3 && P.left > 0) beep(st.kind === 'rest' ? 660 : 880, 90);
     if (P.left <= 0) { beep(1200, 220); if (st.kind === 'work') logCurrent(st.seconds); return go(1); }
-    els.big.textContent = `${P.left}s`;
+    els.big.textContent = fmtClock(P.left);
   }, 1000);
   show();
 }

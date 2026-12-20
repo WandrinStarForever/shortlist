@@ -413,3 +413,7 @@ details.r-folder[open] > summary::after { transform: rotate(90deg); }
 details.r-folder > summary .title { font-weight: 700; }
 details.r-folder > .stack { padding: 0 10px 10px; }
 details.r-folder .item { box-shadow: none; background: var(--bg, #f6f4ef); }
+
+.time-in { display: flex; align-items: center; gap: 6px; }
+.time-in .input { flex: 1; min-width: 0; text-align: center; }
+.time-in span { font-weight: 700; }
