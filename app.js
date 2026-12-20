@@ -486,8 +486,9 @@ function settingsSheet() {
         <p class="small muted" style="margin:0 0 8px" id="gh-info">Checking\u2026</p>
         <button class="btn secondary block" id="gh-connect" hidden>Connect Google Health</button>
         <button class="btn ghost block" id="gh-settings" style="margin-top:6px" hidden>Open Health Connect</button></div>` : ''}
-      <p class="small muted" style="margin:6px 0 0">Signed in as ${esc(email)}. Your logged sets are private to you; exercises, videos and routines are shared.</p>
+      <p class="small muted" style="margin:6px 0 0">Signed in as ${esc(email)}. Your logged sets and weekly plan are private to you; your household shares its videos, exercises and routines.</p>
       <button class="btn secondary block" id="sign-out">Sign out on this device</button>
+      <p class="small muted" style="margin:14px 0 0;text-align:center">Exercise animations and exercise data by <a href="https://movekit.com" target="_blank" rel="noopener">MoveKit</a> (data under CC BY 4.0).</p>
     </div>`, sh => {
     sh.querySelectorAll('[data-u]').forEach(b => b.onclick = () => {
       localStorage.setItem('unit', b.dataset.u);
@@ -911,7 +912,7 @@ function renderExercises(folderId) {
     const key = 'e:' + x.id;
     return `<button class="item ex-row ${picking && S.picking.has(key) ? 'picked' : ''}" data-ex="${x.id}" ${picking ? `data-pick="${key}"` : ''}>
       ${picking ? `<span class="tick-box">${S.picking.has(key) ? '\u2713' : ''}</span>` : ''}
-      <div class="mini ${clip ? '' : 'novid'}">${t ? `<img src="${esc(t)}" alt="">` : clip ? ICON.film : ''}</div>
+      <div class="mini ${clip ? '' : 'novid'}">${t ? `<img src="${esc(t)}" alt="" loading="lazy" decoding="async">` : clip ? ICON.film : ''}</div>
       <div class="grow" style="text-align:left"><div class="title">${esc(x.name)}</div>
         <div class="sub">${esc([x.equipment, exDose(x)].filter(Boolean).join(' \u00b7 '))}${clip ? `${x.equipment || exDose(x) ? ' \u00b7 ' : ''}\u25B6 video` : ''}</div></div>
     </button>`;
