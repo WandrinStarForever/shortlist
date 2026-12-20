@@ -371,3 +371,12 @@ body.playing .play-controls {
 
 .health-done { margin-top: 12px; font-size: 14px; color: #cfe3df; line-height: 1.5; }
 .hr-chip { font-size: 13px; }
+
+.view-seg button { font-size: 13px; padding: 6px 10px; }
+.clip-row { text-decoration: none; color: inherit; }
+.clip-row .mini { width: 64px; height: 48px; border-radius: 10px; overflow: hidden; background: #e6eeec; flex: none; }
+.clip-row .mini img { width: 100%; height: 100%; object-fit: cover; }
+.clip-row .sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.clip-row.picked { outline: 2px solid var(--brand); }
+.off-badge { color: var(--brand-2); font-weight: 700; }
+.clip-row.picked .tick-box { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }

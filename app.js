@@ -767,6 +767,25 @@ function clipTile(c, picking = false) {
 // ---------- Library ----------
 const foldersOf = cat => S.folders.filter(f => f.category === cat).sort((a, b) => a.position - b.position);
 
+const PLATFORM_LABEL = { youtube: 'YouTube', facebook: 'Facebook', tiktok: 'TikTok', instagram: 'Instagram', file: 'Your file' };
+const libMode = () => (localStorage.getItem('libView') === 'gallery' ? 'gallery' : 'compact');
+function clipRow(c, picking = false) {
+  const n = S.exercises.filter(e => e.clip_id === c.id).length;
+  const folder = c.folder_id && byId(S.folders, c.folder_id);
+  const t = thumbFor(c);
+  const src = c.storage_path ? 'Your file' : (PLATFORM_LABEL[c.platform] || 'Link');
+  const bits = [folder ? folder.name : c.category, c.category === 'Workout' ? (n ? `${n} exercise${n === 1 ? '' : 's'}` : 'no exercises yet') : null, src].filter(Boolean);
+  const picked = picking && S.picking.has('c:' + c.id);
+  return `<a class="item clip-row ${picked ? 'picked' : ''}" href="${picking ? '#' : `#clip/${c.id}`}" ${picking ? `data-pick="c:${c.id}"` : ''} ${c.storage_path ? `data-path="${esc(c.storage_path)}"` : ''}>
+    ${picking ? `<span class="tick-box">${picked ? '\u2713' : ''}</span>` : ''}
+    <div class="mini ${t ? '' : 'novid'}">${t ? `<img src="${esc(t)}" alt="" loading="lazy">` : ''}</div>
+    <div class="grow"><div class="title">${esc(c.title || 'Untitled video')}</div>
+      <div class="sub">${esc(bits.join(' \u00b7 '))}<span class="off-badge" hidden> \u00b7 \u2713 on phone</span></div></div></a>`;
+}
+const clipList = (clips, picking, style = '') => libMode() === 'compact'
+  ? `<div class="list" ${style}>${clips.map(c => clipRow(c, picking)).join('')}</div>`
+  : `<div class="grid" ${style}>${clips.map(c => clipTile(c, picking)).join('')}</div>`;
+
 function renderLibrary(cat, folderId) {
   const picking = !!S.picking;
   setTitle(picking ? 'Add videos' : 'Library', picking
@@ -789,14 +808,20 @@ function renderLibrary(cat, folderId) {
       { name: 'Not in a folder', id: null, clips: list.filter(c => !c.folder_id || !folders.some(f => f.id === c.folder_id)) }]
       .filter(g => g.clips.length);
     body = groups.map(g => `<h2>${esc(g.name)} <span class="muted">· ${g.clips.length}</span></h2>
-      <div class="grid">${g.clips.map(c => clipTile(c, picking)).join('')}</div>`).join('');
+      ${clipList(g.clips, picking)}`).join('');
   } else {
-    body = `<div class="grid" style="margin-top:10px">${list.map(c => clipTile(c, picking)).join('')}</div>`;
+    body = clipList(list, picking, 'style="margin-top:10px"');
   }
 
   view.innerHTML = `
     ${libSwitch('videos')}
-    <div class="chips" id="cats" style="margin-top:10px">
+    <div class="row spread" style="margin-top:10px;gap:8px">
+      <span class="small muted">${list.length} video${list.length === 1 ? '' : 's'}</span>
+      <div class="seg view-seg" role="group" aria-label="Library view">
+        <button data-view="compact" class="${libMode() === 'compact' ? 'on' : ''}">\u2630 List</button>
+        <button data-view="gallery" class="${libMode() === 'gallery' ? 'on' : ''}">\u25A6 Gallery</button></div>
+    </div>
+    <div class="chips" id="cats" style="margin-top:8px">
       ${['All', ...S.cats.map(c => c.name)].map(n => `<a class="chip ${n === active ? 'active' : ''}" href="${hrefFor(n)}">${esc(n)}</a>`).join('')}
       ${picking ? '' : '<button class="chip" id="new-cat">+ Category</button>'}
     </div>
@@ -810,6 +835,10 @@ function renderLibrary(cat, folderId) {
     ${picking ? `<div class="pick-bar"><span><b id="pick-count">${S.picking.size}</b> picked</span>
       <button class="btn accent" id="pick-done" ${S.picking.size ? '' : 'disabled'}>Make routine</button></div>` : ''}`;
 
+  view.querySelectorAll('[data-view]').forEach(b => b.onclick = () => { localStorage.setItem('libView', b.dataset.view); renderLibrary(cat, folderId); });
+  view.querySelectorAll('.clip-row[data-path]').forEach(async r => {
+    if (await OFF.isVideoSaved(r.dataset.path)) { const b = r.querySelector('.off-badge'); if (b) b.hidden = false; }
+  });
   const nc = $('#new-cat'); if (nc) nc.onclick = () => newCategorySheet(name => (location.hash = hrefFor(name)));
   const mf = $('#manage-folders'); if (mf) mf.onclick = () => manageFoldersSheet(active);
   const ps = $('#pick-start'); if (ps) ps.onclick = () => startPick(null);
@@ -821,6 +850,7 @@ function renderLibrary(cat, folderId) {
       const id = t.dataset.pick;
       if (S.picking.has(id)) S.picking.delete(id); else S.picking.add(id);
       t.classList.toggle('picked', S.picking.has(id));
+      const tb = t.querySelector('.tick-box'); if (tb) tb.textContent = S.picking.has(id) ? '\u2713' : '';
       $('#pick-count').textContent = S.picking.size;
       $('#pick-done').disabled = !S.picking.size;
     });
