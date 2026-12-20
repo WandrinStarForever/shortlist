@@ -1113,7 +1113,7 @@ function buildRoutineSheet() {
     if (mine.length) mine.forEach(x => { if (!rows.some(r => r.ex === x)) rows.push({ ex: x }); });
     else rows.push({ clip: c });
   }
-  const DEF = 3;
+  const DEF = 1;
   rows.forEach(r => { r.sets = r.ex && isStretch(r.ex) ? 1 : DEF; r.touched = false; });
   const nEx = rows.length;
   const preDays = new Set(S.pickDay != null ? [S.pickDay] : []);
@@ -1132,7 +1132,7 @@ function buildRoutineSheet() {
       ${folderFieldHTML('', 'data-show="new"')}
       <div class="fields-2">
         <label class="field">Sets (all)<input class="input" name="sets" type="number" inputmode="numeric" min="1" value="${DEF}"></label>
-        <label class="field">Rest between sets (s)<input class="input" name="rest" type="number" inputmode="numeric" min="0" value="30"></label>
+        <label class="field">Rest between sets (s)<input class="input" name="rest" type="number" inputmode="numeric" min="0" value="0"></label>
       </div>
       <div><div class="small muted" style="font-weight:700;margin-bottom:6px">Order and sets</div>
         <div class="list" id="br-list">${listHTML()}</div></div>
@@ -1181,7 +1181,7 @@ function buildRoutineSheet() {
           const ex = await q(sb.from('exercises').insert({ clip_id: r.clip.id, name: r.clip.title || 'Exercise' }).select().single());
           S.exercises.push(ex); r.ex = ex;
         }
-        const rest = num(f.rest.value) ?? 30;
+        const rest = num(f.rest.value) ?? 0;
         let pos = S.items.filter(i => i.workout_id === wid).length;
         const out = rows.map(r => ({ workout_id: wid, exercise_id: r.ex.id, position: pos++, sets: Math.max(1, r.sets || 1), reps: r.ex.reps, seconds: r.ex.seconds, rest_seconds: rest }));
         S.items.push(...await q(sb.from('workout_items').insert(out).select()));
@@ -1681,7 +1681,7 @@ async function addItems(workoutId, exs) {
   let pos = S.items.filter(i => i.workout_id === workoutId).length;
   const rows = exs.map(x => ({
     workout_id: workoutId, exercise_id: x.id, position: pos++,
-    sets: 1, reps: x.reps, seconds: x.seconds, rest_seconds: 30,
+    sets: 1, reps: x.reps, seconds: x.seconds, rest_seconds: 0,
   }));
   const data = await q(sb.from('workout_items').insert(rows).select());
   S.items.push(...data);
