@@ -1,7 +1,7 @@
 // Network first for the app's own files, so updates show up right away;
 // falls back to the cached copy when offline. Also receives shares from
 // other apps (links and video files) through the Android share sheet.
-const CACHE = 'snipset-v19';
+const CACHE = 'snipset-v20';
 const LIBS = 'snipset-libs'; // supabase library, fonts and thumbnails; kept across updates
 const SHELL = ['./', './index.html', './styles.css', './app.js', './players.js', './media.js', './offline.js', './native.js', './config.js', './manifest.webmanifest', './icons/icon-192.png'];
 const KEEP = [CACHE, LIBS, 'snipset-videos'];
@@ -13,8 +13,18 @@ self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => !KEEP.includes(k)).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => !KEEP.includes(k)).map(k => caches.delete(k))))
+    .then(dropOpaqueLibs).then(() => self.clients.claim()));
 });
+
+// Remove opaque copies saved by earlier versions (they inflate the storage figure).
+async function dropOpaqueLibs() {
+  const c = await caches.open(LIBS);
+  for (const req of await c.keys()) {
+    const res = await c.match(req);
+    if (!res || res.type === 'opaque' || res.status === 0) await c.delete(req);
+  }
+}
 
 function putShared(value) {
   return new Promise((resolve, reject) => {
@@ -46,9 +56,14 @@ self.addEventListener('fetch', e => {
     return;
   }
   if (e.request.method === 'GET' && isLib(url)) {
+    // Fetched in CORS mode so the phone stores the real size. Opaque (no-cors) copies are
+    // counted as several MB each by Chrome, which made a few thumbnails look like 170 MB.
     e.respondWith(caches.open(LIBS).then(async c => {
-      const hit = await c.match(e.request);
-      const net = fetch(e.request).then(res => { if (res.ok || res.type === 'opaque') c.put(e.request, res.clone()); return res; });
+      const key = url.href;
+      const hit = await c.match(key);
+      const net = fetch(key, { mode: 'cors', credentials: 'omit' })
+        .then(res => { if (res.ok) c.put(key, res.clone()); return res; })
+        .catch(() => fetch(e.request));
       if (hit) { net.catch(() => {}); return hit; }
       return net;
     }));
