@@ -168,10 +168,19 @@ document.addEventListener('input', e => {
   const m = Number(box.querySelector('[name=tmin]').value) || 0, sx = Number(box.querySelector('[name=tsec]').value) || 0;
   box.querySelector('[name=seconds]').value = m || sx ? String(m * 60 + sx) : '';
 });
+// Time of a video's exercises: each one's set time, or the part of the video it uses.
+function clipTime(c) {
+  let t = 0;
+  for (const ex of S.exercises.filter(e => e.clip_id === c.id)) {
+    const seg = ex.end_sec != null ? ex.end_sec - (ex.start_sec || 0) : 0;
+    t += (ex.seconds || (seg > 0 ? seg : 0)) * (ex.each_side ? 2 : 1);
+  }
+  return Math.round(t);
+}
 function exDose(x) {
   const parts = [];
   if (x.sets && x.sets > 1) parts.push(`${x.sets} sets`);
-  if (x.reps) parts.push(`${x.reps} reps`);
+  if (x.reps) parts.push(`${x.reps} rep${x.reps === 1 ? '' : 's'}`);
   if (x.seconds) parts.push(fmtLen(x.seconds));
   if (x.each_side) parts.push('each side');
   return parts.join(' · ');
@@ -857,7 +866,8 @@ function clipRow(c, picking = false) {
   const folder = c.folder_id && byId(S.folders, c.folder_id);
   const t = thumbFor(c);
   const src = c.storage_path ? 'Your file' : (PLATFORM_LABEL[c.platform] || 'Link');
-  const bits = [folder ? folder.name : c.category, c.category === 'Workout' ? (n ? `${n} exercise${n === 1 ? '' : 's'}` : 'no exercises yet') : null, src].filter(Boolean);
+  const len = clipTime(c);
+  const bits = [folder ? folder.name : c.category, c.category === 'Workout' ? (n ? `${n} exercise${n === 1 ? '' : 's'}` : 'no exercises yet') : null, len ? fmtLen(len) : null, src].filter(Boolean);
   const picked = picking && S.picking.has('c:' + c.id);
   return `<a class="item clip-row ${picked ? 'picked' : ''}" href="${picking ? '#' : `#clip/${c.id}`}" ${picking ? `data-pick="c:${c.id}"` : ''} ${c.storage_path ? `data-path="${esc(c.storage_path)}"` : ''}>
     ${picking ? `<span class="tick-box">${picked ? '\u2713' : ''}</span>` : ''}
