@@ -1077,26 +1077,71 @@ function wireRoutineTarget(f, mode) {
 }
 
 // Build a workout ("routine") from the videos picked in the library.
+// The picked exercises are listed in the sheet so they can be put in order
+// and given their own number of sets (stretches start at 1) before saving.
+const isStretch = x => {
+  const folder = x && x.folder_id && byId(S.folders, x.folder_id);
+  return !!((folder && /stretch/i.test(folder.name)) || /stretch|pose\b/i.test((x && x.name) || ''));
+};
 function buildRoutineSheet() {
   const keys = [...S.picking];
   const clips = keys.filter(k => k.startsWith('c:')).map(k => byId(S.clips, k.slice(2))).filter(Boolean);
-  const loose = keys.filter(k => k.startsWith('e:')).map(k => byId(S.exercises, k.slice(2))).filter(Boolean);
-  const nEx = loose.length + clips.reduce((n, c) => n + Math.max(1, S.exercises.filter(e => e.clip_id === c.id).length), 0);
+  const rows = [];
+  for (const k of keys) {
+    if (k.startsWith('e:')) { const x = byId(S.exercises, k.slice(2)); if (x && !rows.some(r => r.ex === x)) rows.push({ ex: x }); continue; }
+    const c = byId(S.clips, k.slice(2)); if (!c) continue;
+    const mine = S.exercises.filter(x => x.clip_id === c.id);
+    if (mine.length) mine.forEach(x => { if (!rows.some(r => r.ex === x)) rows.push({ ex: x }); });
+    else rows.push({ clip: c });
+  }
+  const DEF = 3;
+  rows.forEach(r => { r.sets = r.ex && isStretch(r.ex) ? 1 : DEF; r.touched = false; });
+  const nEx = rows.length;
   const preDays = new Set(S.pickDay != null ? [S.pickDay] : []);
+  const rowName = r => r.ex ? r.ex.name : (r.clip.title || 'Exercise');
+  const listHTML = () => rows.map((r, i) => `<div class="item br-row">
+      <div class="grow" style="flex:1;min-width:0"><div class="title">${esc(rowName(r))}</div></div>
+      <label class="br-sets"><span class="small muted">Sets</span><input class="input" type="number" inputmode="numeric" min="1" value="${r.sets}" data-sets="${i}" aria-label="Sets for ${esc(rowName(r))}"></label>
+      <div class="reorder">
+        <button type="button" class="icon-btn" data-bmove="${i}:-1" ${i === 0 ? 'disabled' : ''} aria-label="Move up">${ICON.up}</button>
+        <button type="button" class="icon-btn" data-bmove="${i}:1" ${i === rows.length - 1 ? 'disabled' : ''} aria-label="Move down">${ICON.down}</button>
+      </div></div>`).join('');
   openSheet(`<h3>Make a routine</h3>
     <form class="stack" id="br">
       <p class="muted small" style="margin:0">${nEx} exercise${nEx === 1 ? '' : 's'}${clips.length ? ` (${clips.length} from video${clips.length === 1 ? '' : 's'})` : ''}</p>
       ${routineTargetHTML()}
       <div class="fields-2">
-        <label class="field">Sets<input class="input" name="sets" type="number" inputmode="numeric" min="1" value="3"></label>
+        <label class="field">Sets (all)<input class="input" name="sets" type="number" inputmode="numeric" min="1" value="${DEF}"></label>
         <label class="field">Rest between sets (s)<input class="input" name="rest" type="number" inputmode="numeric" min="0" value="30"></label>
       </div>
+      <div><div class="small muted" style="font-weight:700;margin-bottom:6px">Order and sets</div>
+        <div class="list" id="br-list">${listHTML()}</div></div>
       <div><div class="small muted" style="font-weight:700;margin-bottom:6px">Repeat on</div>
         <div class="chips" id="br-days">${DAYS.map((d, i) => `<button type="button" class="chip ${preDays.has(i) ? 'active' : ''}" data-d="${i}">${d.slice(0, 3)}</button>`).join('')}</div></div>
       <button class="btn big block" type="submit">Save routine</button>
     </form>`, sh => {
     const f = sh.querySelector('#br');
+    const list = sh.querySelector('#br-list');
     const days = new Set(preDays);
+    const wireList = () => {
+      list.querySelectorAll('[data-sets]').forEach(inp => inp.oninput = () => {
+        const r = rows[Number(inp.dataset.sets)]; r.sets = Math.max(1, num(inp.value) || 1); r.touched = true;
+      });
+      list.querySelectorAll('[data-bmove]').forEach(b => b.onclick = () => {
+        const [i, d] = b.dataset.bmove.split(':').map(Number), j = i + d;
+        if (j < 0 || j >= rows.length) return;
+        [rows[i], rows[j]] = [rows[j], rows[i]];
+        list.innerHTML = listHTML(); wireList();
+        const again = list.querySelector(`[data-bmove="${j}:${d}"]`) || list.querySelector(`[data-bmove="${j}:${-d}"]`);
+        if (again) again.focus();
+      });
+    };
+    wireList();
+    f.sets.oninput = () => {
+      const n = Math.max(1, num(f.sets.value) || 1);
+      rows.forEach(r => { if (!r.touched && !(r.ex && isStretch(r.ex))) r.sets = n; });
+      list.innerHTML = listHTML(); wireList();
+    };
     wireRoutineTarget(f, 'new');
     sh.querySelectorAll('[data-d]').forEach(b => b.onclick = () => {
       const d = Number(b.dataset.d); days.has(d) ? days.delete(d) : days.add(d); b.classList.toggle('active');
@@ -1110,21 +1155,15 @@ function buildRoutineSheet() {
           const name = f.newname.value.trim(); if (!name) { btn.disabled = false; return toast('Give the routine a name'); }
           const w = await q(sb.from('workouts').insert({ name }).select().single()); S.workouts.push(w); wid = w.id;
         }
-        const exs = [];
-        for (const k of keys) {
-          if (k.startsWith('e:')) { const x = byId(S.exercises, k.slice(2)); if (x && !exs.includes(x)) exs.push(x); continue; }
-          const c = byId(S.clips, k.slice(2)); if (!c) continue;
-          let mine = S.exercises.filter(x => x.clip_id === c.id);
-          if (!mine.length) {
-            const ex = await q(sb.from('exercises').insert({ clip_id: c.id, name: c.title || 'Exercise' }).select().single());
-            S.exercises.push(ex); mine = [ex];
-          }
-          exs.push(...mine.filter(x => !exs.includes(x)));
+        for (const r of rows) {
+          if (r.ex) continue;
+          const ex = await q(sb.from('exercises').insert({ clip_id: r.clip.id, name: r.clip.title || 'Exercise' }).select().single());
+          S.exercises.push(ex); r.ex = ex;
         }
-        const sets = Math.max(1, num(f.sets.value) || 1), rest = num(f.rest.value) ?? 30;
+        const rest = num(f.rest.value) ?? 30;
         let pos = S.items.filter(i => i.workout_id === wid).length;
-        const rows = exs.map(x => ({ workout_id: wid, exercise_id: x.id, position: pos++, sets, reps: x.reps, seconds: x.seconds, rest_seconds: rest }));
-        S.items.push(...await q(sb.from('workout_items').insert(rows).select()));
+        const out = rows.map(r => ({ workout_id: wid, exercise_id: r.ex.id, position: pos++, sets: Math.max(1, r.sets || 1), reps: r.ex.reps, seconds: r.ex.seconds, rest_seconds: rest }));
+        S.items.push(...await q(sb.from('workout_items').insert(out).select()));
         const existing = new Set(S.schedule.filter(s => s.workout_id === wid).map(s => s.day_of_week));
         const add = [...days].filter(d => !existing.has(d)).map(d => ({ workout_id: wid, day_of_week: d, position: S.schedule.filter(s => s.day_of_week === d).length }));
         if (add.length) S.schedule.push(...await q(sb.from('schedule').insert(add).select()));

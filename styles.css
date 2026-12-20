@@ -394,3 +394,7 @@ body.playing .play-controls {
 .stock-note { display: flex; gap: 8px; align-items: center; }
 .card.stock-note { margin-bottom: 10px; padding: 10px 12px; font-size: 14px; }
 form.locked input, form.locked select { opacity: .75; }
+
+.br-row { gap: 8px; }
+.br-sets { display: flex; align-items: center; gap: 6px; }
+.br-sets .input { width: 56px; padding: 8px 6px; text-align: center; }
