@@ -64,9 +64,10 @@ export async function videoUrl(path, signedUrlFor) {
   }
   return signedUrlFor(path);
 }
-export async function saveVideos(paths, signedUrlFor, onProgress = () => {}) {
+export async function saveVideos(paths, signedUrlFor, onProgress = () => {}, shouldStop = () => false) {
   let done = 0, failed = 0;
   for (const p of paths) {
+    if (shouldStop()) return { failed, stopped: true, done };
     try {
       if (!(await isVideoSaved(p))) {
         const url = await signedUrlFor(p);
@@ -78,7 +79,7 @@ export async function saveVideos(paths, signedUrlFor, onProgress = () => {}) {
     } catch { failed++; }
     onProgress(++done, paths.length);
   }
-  return { failed };
+  return { failed, stopped: false, done };
 }
 export async function removeSavedVideos() {
   blobUrls.forEach(u => URL.revokeObjectURL(u)); blobUrls.clear();

@@ -259,14 +259,22 @@ const canEdit = row => !!row && (!row.is_stock || S.isAdmin);
 const STOCK_BADGE = '<span class="stock-badge">Snipset</span>';
 const allPaths = () => [...new Set(S.clips.filter(c => c.storage_path).map(c => c.storage_path))];
 
+// One download at a time. Tapping the button again while it runs stops it.
+let download = null;
 async function downloadVideos(paths, btn, doneLabel) {
+  if (download) { download.stop = true; if (btn) btn.textContent = 'Stopping\u2026'; return; }
   if (!paths.length) { toast('No video files to save \u2014 links to YouTube or Facebook can\u2019t be saved offline'); return; }
   if (!navigator.onLine) { toast('Connect to the internet to download'); return; }
   OFF.askToKeepStorage();
-  const label = btn && btn.innerHTML; if (btn) btn.disabled = true;
-  const { failed } = await OFF.saveVideos(paths, signedUrl, (d, n) => { if (btn) btn.textContent = `Downloading\u2026 ${d} of ${n}`; });
-  if (btn) { btn.disabled = false; btn.innerHTML = doneLabel || label; }
-  toast(failed ? `${failed} video${failed === 1 ? '' : 's'} didn\u2019t download \u2014 try again` : 'Saved on this phone \u2713');
+  const label = btn && btn.innerHTML;
+  download = { stop: false, btn };
+  const show = (d, n) => { const b = download && download.btn; if (b && b.isConnected) b.textContent = `Downloading\u2026 ${d} of ${n} \u00b7 tap to stop`; };
+  show(0, paths.length);
+  const r = await OFF.saveVideos(paths, signedUrl, show, () => download.stop);
+  const b = download.btn; download = null;
+  if (b && b.isConnected) b.innerHTML = doneLabel || label;
+  if (r.stopped) toast(`Stopped \u2014 ${r.done} of ${paths.length} checked. Videos already saved stay on this phone.`);
+  else toast(r.failed ? `${r.failed} video${r.failed === 1 ? '' : 's'} didn\u2019t download \u2014 try again` : 'Saved on this phone \u2713');
 }
 async function offlineStatus(paths) {
   let saved = 0; for (const p of paths) if (await OFF.isVideoSaved(p)) saved++;
@@ -534,7 +542,9 @@ function settingsSheet() {
       info.textContent = `${saved} of ${paths.length} video files saved on this phone${est ? ` \u00b7 using ${est.usedMB} MB` : ''}. Videos you play are kept automatically. YouTube and Facebook links need a connection.`;
     };
     refresh();
-    sh.querySelector('#off-all').onclick = async e => { await downloadVideos(allPaths(), e.currentTarget); refresh(); };
+    const offAll = sh.querySelector('#off-all');
+    if (download) { download.btn = offAll; offAll.textContent = 'Downloading\u2026 tap to stop'; }
+    offAll.onclick = async () => { await downloadVideos(allPaths(), offAll); if (offAll.isConnected) refresh(); };
     sh.querySelector('#off-clear').onclick = async () => { await OFF.removeSavedVideos(); toast('Downloaded videos removed'); refresh(); };
   });
 }
