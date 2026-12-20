@@ -418,6 +418,7 @@ function route() {
   stopPlayer();
   stopPlayMode();
   closeSheet();
+  view.onclick = null;
   const [name, arg, arg2] = location.hash.replace(/^#/, '').split('/').map(decodeURIComponent);
   if (name !== 'library' && name !== 'exercises') { S.picking = null; S.pickDay = null; }
   const tab = { clip: 'library', exercises: 'library', workout: 'workouts', log: 'history', play: '', today: 'home' }[name] ?? (name || 'home');
@@ -1038,6 +1039,9 @@ function renderExercises(folderId) {
         <div class="sub">${esc([x.equipment, exDose(x)].filter(Boolean).join(' \u00b7 '))}${clip ? `${x.equipment || exDose(x) ? ' \u00b7 ' : ''}\u25B6 video` : ''}</div></div>
     </button>`;
   };
+  // Phones struggle with hundreds of rows and pictures at once, so each group shows
+  // a page of exercises with "Show more" (a bigger page inside one folder or a search).
+  const PAGE = active || query || eq ? 40 : 12;
   view.innerHTML = `
     ${libSwitch('exercises')}
     <div class="chips folder-chips" style="margin-top:10px">
@@ -1052,8 +1056,9 @@ function renderExercises(folderId) {
     <div class="row" style="margin:6px 0 4px"><input class="input grow" id="ex-q" placeholder="Search exercises" value="${esc(S.exQuery || '')}">
       ${picking ? '' : '<button class="btn" id="new-ex">+ New</button>'}</div>
     ${picking ? '<p class="muted small" style="margin:6px 2px 0">Tap exercises to add them. You can mix in videos from the Videos tab too.</p>' : ''}
-    ${groups.map(g => `<h2>${esc(g.f.name)} <span class="muted">\u00b7 ${g.list.length}</span></h2>
-      <div class="list">${g.list.map(row).join('')}</div>`).join('') ||
+    ${groups.map((g, gi) => `<h2>${esc(g.f.name)} <span class="muted">\u00b7 ${g.list.length}</span></h2>
+      <div class="list" data-group="${gi}">${g.list.slice(0, PAGE).map(row).join('')}</div>
+      ${g.list.length > PAGE ? `<button class="btn ghost block more-ex" data-more="${gi}">Show more (${g.list.length - PAGE} more)</button>` : ''}`).join('') ||
       `<div class="card empty" style="margin-top:12px"><strong>No exercises found</strong>Tap + New to add one.</div>`}
     ${picking ? `<div class="pick-bar"><span><b id="pick-count">${S.picking.size}</b> picked</span>
       <button class="btn accent" id="pick-done" ${S.picking.size ? '' : 'disabled'}>Make routine</button></div>` : ''}`;
@@ -1069,7 +1074,17 @@ function renderExercises(folderId) {
   const ps = $('#pick-start'); if (ps) ps.onclick = () => { S.picking = new Set(); route(); };
   const pc = $('#pick-cancel'); if (pc) pc.onclick = () => { S.picking = null; S.pickDay = null; route(); };
   const ne = $('#new-ex'); if (ne) ne.onclick = () => exerciseSheet(null, null, { folderId: active, equipment: eq || null });
-  view.querySelectorAll('[data-ex]').forEach(b => b.onclick = () => {
+  view.querySelectorAll('[data-more]').forEach(b => b.onclick = () => {
+    const g = groups[Number(b.dataset.more)], box = view.querySelector(`[data-group="${b.dataset.more}"]`);
+    const shown = box.querySelectorAll('[data-ex]').length, next = g.list.slice(shown, shown + 40);
+    box.insertAdjacentHTML('beforeend', next.map(row).join(''));
+    const left = g.list.length - shown - next.length;
+    if (left > 0) b.textContent = `Show more (${left} more)`; else b.remove();
+  });
+  // One handler for all rows (cheaper than one per row, and covers rows added by Show more).
+  view.onclick = e => {
+    const b = e.target.closest && e.target.closest('[data-ex]');
+    if (!b || !view.contains(b)) return;
     if (picking) {
       const k = b.dataset.pick;
       if (S.picking.has(k)) S.picking.delete(k); else S.picking.add(k);
@@ -1080,7 +1095,7 @@ function renderExercises(folderId) {
       return;
     }
     exerciseSheet(null, byId(S.exercises, b.dataset.ex));
-  });
+  };
   if (picking) $('#pick-done').onclick = () => buildRoutineSheet();
 }
 
