@@ -243,6 +243,8 @@ document.addEventListener('visibilitychange', async () => {
 const clipPathsFor = exIds => [...new Set(exIds.map(id => byId(S.exercises, id)).filter(Boolean)
   .map(ex => byId(S.clips, ex.clip_id)).filter(c => c && c.storage_path).map(c => c.storage_path))];
 const workoutPaths = wid => clipPathsFor(S.items.filter(i => i.workout_id === wid).map(i => i.exercise_id));
+// Built-in exercise animations (MoveKit) belong to the exercise list, not to "my videos".
+const myClips = () => S.clips.filter(c => !c.is_stock);
 const allPaths = () => [...new Set(S.clips.filter(c => c.storage_path).map(c => c.storage_path))];
 
 async function downloadVideos(paths, btn, doneLabel) {
@@ -379,7 +381,7 @@ function renderHome() {
   const weekLogs = S.logs.filter(l => new Date(l.performed_at) >= weekStart);
   const daysTrained = new Set(weekLogs.map(l => dayKey(l.performed_at))).size;
   const plannedDays = new Set(S.schedule.map(s => s.day_of_week)).size;
-  const recent = S.clips.filter(c => c.category !== 'Recipes').slice(0, 3);
+  const recent = myClips().filter(c => c.category !== 'Recipes').slice(0, 3);
   view.innerHTML = `
     <p class="muted" style="margin:0 2px 12px">${esc(date)}</p>
     ${(() => {
@@ -794,7 +796,7 @@ function renderLibrary(cat, folderId) {
   const active = cat && S.cats.some(c => c.name === cat) ? cat : 'All';
   const folders = active === 'All' ? [] : foldersOf(active);
   const activeFolder = folderId && folders.some(f => f.id === folderId) ? folderId : null;
-  let list = active === 'All' ? S.clips : S.clips.filter(c => c.category === active);
+  let list = active === 'All' ? myClips() : myClips().filter(c => c.category === active);
   if (activeFolder) list = list.filter(c => c.folder_id === activeFolder);
   const hrefFor = (c, f) => '#library' + (c && c !== 'All' ? '/' + encodeURIComponent(c) + (f ? '/' + f : '') : '');
 
@@ -969,7 +971,7 @@ function manageFoldersSheet(cat) {
     });
     sh.querySelectorAll('[data-fdel]').forEach(b => b.onclick = async () => {
       const f = byId(S.folders, b.dataset.fdel);
-      const n = S.clips.filter(c => c.folder_id === f.id).length;
+      const n = myClips().filter(c => c.folder_id === f.id).length;
       if (n && !(await confirmSheet(`Delete \u201c${f.name}\u201d? Its ${n} video${n === 1 ? '' : 's'} stay in ${cat}, just not in a folder.`))) return manageFoldersSheet(cat);
       await q(sb.from('folders').delete().eq('id', f.id));
       S.folders = S.folders.filter(x => x !== f);
@@ -1264,6 +1266,8 @@ function openAddSheet(prefill = {}) {
           thumbnail_url: (info && info.image) || p.thumbnail || (up && up.thumb) || null,
           category: form.category.value,
           folder_id: form.folder.value && form.folder.value !== '__new' ? form.folder.value : null,
+          // A file added to a built-in exercise is that exercise's demonstration, not one of "my videos".
+          is_stock: !!(up && prefill.attachExercise && (byId(S.exercises, prefill.attachExercise) || {}).is_stock),
         }).select().single());
         S.clips.unshift(clip);
         const target = prefill.attachExercise && byId(S.exercises, prefill.attachExercise);
