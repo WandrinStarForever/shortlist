@@ -368,3 +368,6 @@ body.playing .play-controls {
 .quick b { display: block; font-size: 14px; }
 .quick small { color: var(--ink-2); font-weight: 600; font-size: 12px; }
 #home-log svg { width: 18px; height: 18px; vertical-align: -4px; fill: none; stroke: currentColor; stroke-width: 2; }
+
+.health-done { margin-top: 12px; font-size: 14px; color: #cfe3df; line-height: 1.5; }
+.hr-chip { font-size: 13px; }

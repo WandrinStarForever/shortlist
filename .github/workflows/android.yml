@@ -1,0 +1,53 @@
+name: Android test build
+
+on:
+  push:
+    branches: [main]
+    paths: ['native/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: native
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - uses: actions/setup-node@v4
+        with: { node-version: '24' }
+      - run: npm ci --no-audit --no-fund
+      - run: npx cap sync android
+      - name: Test signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.SNIPBOOK_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/snipbook.jks"
+            echo "SNIPBOOK_KEYSTORE=$RUNNER_TEMP/snipbook.jks" >> "$GITHUB_ENV"
+          fi
+      - name: Build APK
+        working-directory: native/android
+        env:
+          SNIPBOOK_KEYSTORE_PASSWORD: ${{ secrets.SNIPBOOK_KEYSTORE_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/Snipbook-test.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Snipbook-test-apk
+          path: ${{ runner.temp }}/Snipbook-test.apk
+      - name: Publish to the android-test release
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view android-test >/dev/null 2>&1 || gh release create android-test --prerelease --title "Snipbook Android test build" --notes "Test build for Daniel and Mervi. Install on Android by opening the APK."
+          gh release upload android-test "$RUNNER_TEMP/Snipbook-test.apk" --clobber
+          gh release edit android-test --notes "Test build ${GITHUB_RUN_NUMBER} from ${GITHUB_SHA::7}. Install on Android by opening the APK."

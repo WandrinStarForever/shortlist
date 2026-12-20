@@ -3,6 +3,7 @@ import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 import { findUrl, parseLink, parseTime, fmtTime, mountPlayer as mountRaw } from './players.js';
 import { prepareVideo, makeThumbnail, takeShared } from './media.js';
 import * as OFF from './offline.js';
+import * as HEALTH from './native.js';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
@@ -455,6 +456,10 @@ function settingsSheet() {
         <p class="small muted" style="margin:0 0 8px" id="off-info">Checking\u2026</p>
         <button class="btn secondary block" id="off-all">Download all exercise videos</button>
         <button class="btn ghost block" id="off-clear" style="margin-top:6px">Remove downloaded videos</button></div>
+      ${HEALTH.isNative() ? `<div><div class="small muted" style="font-weight:700;margin-bottom:6px">Google Health (Fitbit)</div>
+        <p class="small muted" style="margin:0 0 8px" id="gh-info">Checking\u2026</p>
+        <button class="btn secondary block" id="gh-connect" hidden>Connect Google Health</button>
+        <button class="btn ghost block" id="gh-settings" style="margin-top:6px" hidden>Open Health Connect</button></div>` : ''}
       <p class="small muted" style="margin:6px 0 0">Signed in as ${esc(email)}. Your logged sets are private to you; exercises, videos and routines are shared.</p>
       <button class="btn secondary block" id="sign-out">Sign out on this device</button>
     </div>`, sh => {
@@ -464,6 +469,26 @@ function settingsSheet() {
       toast(`Weights in ${b.dataset.u}`);
     });
     sh.querySelector('#sign-out').onclick = async () => { closeSheet(); await sb.auth.signOut({ scope: 'local' }); };
+    if (HEALTH.isNative()) {
+      const gi = sh.querySelector('#gh-info'), gc = sh.querySelector('#gh-connect'), gs = sh.querySelector('#gh-settings');
+      const ghRefresh = async () => {
+        const st = await HEALTH.status();
+        gs.hidden = false;
+        if (!st.available) { gi.textContent = st.needsUpdate ? 'Update Health Connect from the Play Store, then come back.' : 'Health Connect isn\u2019t available on this phone.'; gc.hidden = true; return; }
+        const on = st.connected && HEALTH.syncWanted();
+        gi.textContent = on ? 'Connected. Finished workouts are saved to Google Health, and your Fitbit heart rate shows in Progress.'
+          : 'Save finished workouts to Google Health and see your Fitbit heart rate for each workout.';
+        gc.hidden = false; gc.textContent = on ? 'Disconnect' : 'Connect Google Health';
+        gc.onclick = async () => {
+          if (on) { HEALTH.disconnect(); toast('Google Health disconnected'); return ghRefresh(); }
+          try { const r = await HEALTH.connect(); toast(r.connected ? 'Google Health connected' : 'Some permissions weren\u2019t allowed'); }
+          catch (e) { toast(e.message || 'Couldn\u2019t connect'); }
+          ghRefresh();
+        };
+      };
+      gs.onclick = () => HEALTH.openSettings();
+      ghRefresh();
+    }
     const info = sh.querySelector('#off-info');
     const refresh = async () => {
       const paths = allPaths(), saved = await offlineStatus(paths), est = await OFF.storageEstimate();
@@ -680,7 +705,14 @@ function renderHistory() {
   view.innerHTML = days.length ? days.map(([k, ls]) => {
     const byEx = new Map();
     for (const l of ls) { if (!byEx.has(l.exercise_id)) byEx.set(l.exercise_id, []); byEx.get(l.exercise_id).push(l); }
+    const sessions = [...new Set(ls.filter(l => l.workout_id).map(l => l.workout_id))].map(wid => {
+      const t = ls.filter(l => l.workout_id === wid).map(l => new Date(l.performed_at).getTime());
+      return { wid, name: (byId(S.workouts, wid) || {}).name || 'Workout', from: Math.min(...t) - 10 * 60000, to: Math.max(...t) + 2 * 60000 };
+    });
+    const hrRow = HEALTH.isNative() && HEALTH.syncWanted() ? sessions.map(x =>
+      `<button class="chip hr-chip" data-hr="${x.from}:${x.to}">\u2665 ${esc(x.name)}: heart rate</button>`).join('') : '';
     return `<h2>${esc(dayLabel(k))} <span class="muted">\u00b7 ${ls.length} set${ls.length === 1 ? '' : 's'}</span></h2>
+      ${hrRow ? `<div class="chips" style="margin-bottom:8px">${hrRow}</div>` : ''}
       <div class="list">${[...byEx.entries()].map(([exId, sets]) => {
         const ex = byId(S.exercises, exId) || { name: '(deleted exercise)' };
         return `<a class="item" href="#log/${exId}/history"><div class="grow"><div class="title">${esc(ex.name)}</div>
@@ -688,6 +720,15 @@ function renderHistory() {
       }).join('')}</div>`;
   }).join('') : `<div class="card empty"><strong>No workouts logged yet</strong>
       Sets you finish in a workout are saved here automatically. You can also log any exercise by hand.</div>`;
+  view.querySelectorAll('[data-hr]').forEach(b => b.onclick = async () => {
+    const [from, to] = b.dataset.hr.split(':').map(Number);
+    const label = b.textContent.replace(/: heart rate.*$/, '');
+    b.textContent = `${label}: checking\u2026`;
+    try {
+      const hr = await HEALTH.heartRate(from, to);
+      b.textContent = hr && hr.count ? `${label}: avg ${hr.avg} \u00b7 peak ${hr.max} bpm` : `${label}: no heart rate yet`;
+    } catch (e) { b.textContent = `${label}: ${e.message || 'couldn\u2019t read'}`; }
+  });
 }
 
 function workoutStats(w) {
@@ -1730,6 +1771,33 @@ function stopPlayMode() {
   S.play = null;
 }
 
+// ---------- Google Health (Android app only) ----------
+function workoutNotes(logged) {
+  const byEx = new Map();
+  Object.values(logged || {}).forEach(l => {
+    const ex = byId(S.exercises, l.exercise_id); if (!ex) return;
+    if (!byEx.has(ex.name)) byEx.set(ex.name, []);
+    byEx.get(ex.name).push(fmtSet(l));
+  });
+  return [...byEx.entries()].map(([n, sets]) => `${n}: ${sets.join(', ')}`).join('\n') || null;
+}
+function hrLine(hr) {
+  return hr && hr.count ? `\u2665 Average ${hr.avg} bpm \u00b7 peak ${hr.max} bpm` : null;
+}
+async function sendToHealth(w, startTs, endTs, logged) {
+  const box = $('#health-done'); if (!box) return;
+  box.hidden = false; box.textContent = 'Saving to Google Health\u2026';
+  try {
+    await HEALTH.writeWorkout({ id: `snipbook-${w.id}-${startTs}`, start: startTs, end: endTs, title: w.name, notes: workoutNotes(logged) });
+    box.textContent = '\u2713 Saved to Google Health';
+  } catch (e) { box.textContent = `Couldn\u2019t save to Google Health (${e.message || 'error'})`; return; }
+  try {
+    const hr = await HEALTH.heartRate(startTs, endTs);
+    const line = hrLine(hr);
+    box.innerHTML = `\u2713 Saved to Google Health<br>${line ? esc(line) : 'Heart rate shows up after your Fitbit syncs. Check it later in Progress.'}`;
+  } catch {}
+}
+
 async function renderPlay(id) {
   const w = byId(S.workouts, id);
   if (!w) { location.hash = '#workouts'; return; }
@@ -1852,10 +1920,14 @@ async function renderPlay(id) {
     clearPlayState();
     stopPlayer(); stopPlayMode();
     beep(660, 150); setTimeout(() => beep(990, 260), 180);
+    const startTs = P.startTs, endTs = Date.now();
+    const mins = Math.max(1, Math.round((endTs - startTs) / 60000));
     view.innerHTML = `<div class="card empty" style="background:#13201f;color:#f2f5f4;margin-top:10vh">
-      <strong style="color:#fff;font-size:26px">Workout done</strong>${esc(w.name)} \u00b7 ${nLogged} set${nLogged === 1 ? '' : 's'} logged
-      <div style="margin-top:10px"><a href="#history" style="color:var(--accent)">See it in History</a></div>
+      <strong style="color:#fff;font-size:26px">Workout done</strong>${esc(w.name)} \u00b7 ${mins} min \u00b7 ${nLogged} set${nLogged === 1 ? '' : 's'} logged
+      <div id="health-done" class="health-done" hidden></div>
+      <div style="margin-top:10px"><a href="#history" style="color:var(--accent)">See it in Progress</a></div>
       <div style="margin-top:18px"><a class="btn accent" href="#home">Home</a></div></div>`;
+    if (HEALTH.isNative() && HEALTH.syncWanted()) sendToHealth(w, startTs, endTs, P.logged);
   };
   els.main.onclick = () => {
     const st = steps[P.i];
