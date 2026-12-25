@@ -425,7 +425,7 @@ function route() {
   closeSheet();
   view.onclick = null;
   const [name, arg, arg2] = location.hash.replace(/^#/, '').split('/').map(decodeURIComponent);
-  if (name !== 'library' && name !== 'exercises') { S.picking = null; S.pickDay = null; }
+  if (name !== 'library' && name !== 'exercises') { S.picking = null; S.pickDay = null; S.pickTarget = null; }
   const tab = { clip: 'library', exercises: 'library', workout: 'workouts', log: 'history', play: '', today: 'home' }[name] ?? (name || 'home');
   document.querySelectorAll('#tabbar a').forEach(a => a.classList.toggle('active', a.dataset.tab === tab));
   $('#tabbar').hidden = name === 'play';
@@ -949,7 +949,7 @@ const clipList = (clips, picking, style = '') => libMode() === 'compact'
 
 function renderLibrary(cat, folderId) {
   const picking = !!S.picking;
-  setTitle(picking ? 'Add videos' : 'Library', picking
+  setTitle(picking ? (S.pickTarget ? pickTitle() : 'Add videos') : 'Library', picking
     ? '<button class="btn ghost" id="pick-cancel">Cancel</button>'
     : '<button class="btn secondary" id="pick-start">Build routine</button>');
   // With no category in the address, open the last one chosen (Workout the first time).
@@ -1006,7 +1006,7 @@ function renderLibrary(cat, folderId) {
     ${picking ? '<p class="muted small" style="margin:6px 2px 0">Tap the videos you want in this routine. Switch categories and folders as you go.</p>' : ''}
     ${body}
     ${picking ? `<div class="pick-bar"><span><b id="pick-count">${S.picking.size}</b> picked</span>
-      <button class="btn accent" id="pick-done" ${S.picking.size ? '' : 'disabled'}>Make routine</button></div>` : ''}`;
+      <button class="btn accent" id="pick-done" ${S.picking.size ? '' : 'disabled'}>${S.pickTarget ? 'Add to routine' : 'Make routine'}</button></div>` : ''}`;
 
   view.querySelectorAll('[data-view]').forEach(b => b.onclick = () => { localStorage.setItem('libView', b.dataset.view); renderLibrary(cat, folderId); });
   view.querySelectorAll('[data-src]').forEach(b => b.onclick = () => { localStorage.setItem('libSource', b.dataset.src); renderLibrary(cat, folderId); });
@@ -1016,7 +1016,10 @@ function renderLibrary(cat, folderId) {
   const nc = $('#new-cat'); if (nc) nc.onclick = () => newCategorySheet(name => (location.hash = hrefFor(name)));
   const mf = $('#manage-folders'); if (mf) mf.onclick = () => manageFoldersSheet(active);
   const ps = $('#pick-start'); if (ps) ps.onclick = () => startPick(null);
-  const pc = $('#pick-cancel'); if (pc) pc.onclick = () => { S.picking = null; S.pickDay = null; route(); };
+  const pc = $('#pick-cancel'); if (pc) pc.onclick = () => {
+    const back = S.pickTarget; S.picking = null; S.pickDay = null; S.pickTarget = null;
+    if (back) location.hash = `#workout/${back}`; else route();
+  };
   if (picking) {
     $('#fab').hidden = true;
     view.querySelectorAll('[data-pick]').forEach(t => t.onclick = e => {
@@ -1041,7 +1044,7 @@ function libSwitch(active) {
 
 function renderExercises(folderId) {
   const picking = !!S.picking;
-  setTitle(picking ? 'Pick exercises' : 'Library', picking
+  setTitle(picking ? pickTitle() : 'Library', picking
     ? '<button class="btn ghost" id="pick-cancel">Cancel</button>'
     : '<button class="btn secondary" id="pick-start">Build routine</button>');
   const folders = foldersOf('Workout');
@@ -1090,7 +1093,7 @@ function renderExercises(folderId) {
       (favOnly && !query && !eq ? `<div class="card empty" style="margin-top:12px"><strong>No favorites yet</strong>Tap the \u2606 next to an exercise to add it here.</div>`
         : `<div class="card empty" style="margin-top:12px"><strong>No exercises found</strong>Tap + New to add one.</div>`)}
     ${picking ? `<div class="pick-bar"><span><b id="pick-count">${S.picking.size}</b> picked</span>
-      <button class="btn accent" id="pick-done" ${S.picking.size ? '' : 'disabled'}>Make routine</button></div>` : ''}`;
+      <button class="btn accent" id="pick-done" ${S.picking.size ? '' : 'disabled'}>${S.pickTarget ? 'Add to routine' : 'Make routine'}</button></div>` : ''}`;
   $('#fab').hidden = true;
   const qInput = $('#ex-q');
   qInput.oninput = () => {
@@ -1101,7 +1104,10 @@ function renderExercises(folderId) {
   view.querySelectorAll('[data-eq]').forEach(b => b.onclick = () => { S.exEquip = b.dataset.eq; renderExercises(folderId); });
   const mf = $('#manage-folders'); if (mf) mf.onclick = () => manageFoldersSheet('Workout');
   const ps = $('#pick-start'); if (ps) ps.onclick = () => { S.picking = new Set(); route(); };
-  const pc = $('#pick-cancel'); if (pc) pc.onclick = () => { S.picking = null; S.pickDay = null; route(); };
+  const pc = $('#pick-cancel'); if (pc) pc.onclick = () => {
+    const back = S.pickTarget; S.picking = null; S.pickDay = null; S.pickTarget = null;
+    if (back) location.hash = `#workout/${back}`; else route();
+  };
   const ne = $('#new-ex'); if (ne) ne.onclick = () => exerciseSheet(null, null, { folderId: active, equipment: eq || null });
   view.querySelectorAll('[data-more]').forEach(b => b.onclick = () => {
     const g = groups[Number(b.dataset.more)], box = view.querySelector(`[data-group="${b.dataset.more}"]`);
@@ -1202,8 +1208,9 @@ function newCategorySheet(after) {
 
 // "New routine" or "Add to existing", as two buttons instead of a dropdown
 // (a dropdown right above the name box kept catching taps on phones).
-function routineTargetHTML() {
+function routineTargetHTML(preselect) {
   const targets = S.workouts.filter(canEdit);
+  const pre = preselect && targets.some(w => w.id === preselect) ? preselect : null;
   const any = targets.length > 0;
   return `<input type="hidden" name="workout" value="__new">
     ${any ? `<div class="seg target-seg"><button type="button" data-target="new">New routine</button>
@@ -1211,7 +1218,7 @@ function routineTargetHTML() {
     <label class="field" data-show="new">Routine name
       <input class="input" name="newname" placeholder="e.g. Monday core" autocomplete="off" enterkeyhint="done"></label>
     ${any ? `<div class="list" data-show="existing">${targets.map((w, i) => `<label class="item radio-row">
-      <input type="radio" name="existing" value="${w.id}" ${i === 0 ? 'checked' : ''}><span class="title">${esc(w.name)}</span></label>`).join('')}</div>` : ''}`;
+      <input type="radio" name="existing" value="${w.id}" ${(pre ? w.id === pre : i === 0) ? 'checked' : ''}><span class="title">${esc(w.name)}</span></label>`).join('')}</div>` : ''}`;
 }
 function wireRoutineTarget(f, mode) {
   const sh = f;
@@ -1260,7 +1267,7 @@ function buildRoutineSheet() {
   openSheet(`<h3>Make a routine</h3>
     <form class="stack" id="br">
       <p class="muted small" style="margin:0">${nEx} exercise${nEx === 1 ? '' : 's'}${clips.length ? ` (${clips.length} from video${clips.length === 1 ? '' : 's'})` : ''}</p>
-      ${routineTargetHTML()}
+      ${routineTargetHTML(S.pickTarget)}
       ${folderFieldHTML('', 'data-show="new"')}
       <div class="fields-2">
         <label class="field">Sets (all)<input class="input" name="sets" type="number" inputmode="numeric" min="1" value="${DEF}"></label>
@@ -1294,7 +1301,7 @@ function buildRoutineSheet() {
       rows.forEach(r => { if (!r.touched && !(r.ex && isStretch(r.ex))) r.sets = n; });
       list.innerHTML = listHTML(); wireList();
     };
-    wireRoutineTarget(f, 'new');
+    wireRoutineTarget(f, S.pickTarget ? 'existing' : 'new');
     sh.querySelectorAll('[data-d]').forEach(b => b.onclick = () => {
       const d = Number(b.dataset.d); days.has(d) ? days.delete(d) : days.add(d); b.classList.toggle('active');
     });
@@ -1320,7 +1327,7 @@ function buildRoutineSheet() {
         const existing = new Set(S.schedule.filter(s => s.workout_id === wid).map(s => s.day_of_week));
         const add = [...days].filter(d => !existing.has(d)).map(d => ({ workout_id: wid, day_of_week: d, position: S.schedule.filter(s => s.day_of_week === d).length }));
         if (add.length) S.schedule.push(...await q(sb.from('schedule').insert(add).select()));
-        S.picking = null; S.pickDay = null;
+        S.picking = null; S.pickDay = null; S.pickTarget = null;
         closeSheet(); toast('Routine saved');
         location.hash = `#workout/${wid}`;
       } catch { btn.disabled = false; }
@@ -2019,8 +2026,8 @@ function renderWorkout(id) {
   });
   if (editable) {
     view.querySelectorAll('[data-item]').forEach(b => b.onclick = () => itemSheet(byId(S.items, b.dataset.item)));
-    $('#add-items').onclick = () => pickExercisesSheet(id);
-    $('#add-items-top').onclick = () => pickExercisesSheet(id);
+    $('#add-items').onclick = () => startPick(null, id);
+    $('#add-items-top').onclick = () => startPick(null, id);
     view.querySelectorAll('[data-rm]').forEach(b => b.onclick = async () => {
       const it = byId(S.items, b.dataset.rm), ex = it && byId(S.exercises, it.exercise_id);
       if (!it || !(await confirmSheet(`Remove ${ex ? ex.name : 'this exercise'} from the routine?`, 'Remove'))) return;
@@ -2070,43 +2077,6 @@ function itemSheet(it) {
   });
 }
 
-function pickExercisesSheet(workoutId) {
-  const render = filter => {
-    const f = filter.toLowerCase();
-    const order = new Map(foldersOf('Workout').map((fo, i) => [fo.id, i]));
-    const fname = x => (byId(S.folders, exFolderId(x)) || {}).name || '';
-    return S.exercises
-      .filter(x => !f || x.name.toLowerCase().includes(f) || fname(x).toLowerCase().includes(f))
-      .sort((a, b) => (order.get(exFolderId(a)) ?? 99) - (order.get(exFolderId(b)) ?? 99) || a.name.localeCompare(b.name))
-      .map(x => {
-        const clip = x.clip_id && byId(S.clips, x.clip_id); const t = clip && thumbFor(clip);
-        return `<label class="item" style="cursor:pointer">
-          <input type="checkbox" value="${x.id}" style="width:20px;height:20px;accent-color:var(--brand)">
-          <div class="mini ${clip ? '' : 'novid'}">${t ? `<img src="${esc(t)}" alt="">` : ''}</div>
-          <div class="grow"><div class="title">${esc(x.name)}</div><div class="sub">${esc(fname(x) || 'No folder')}${clip ? ' \u00b7 \u25B6 video' : ''}${exDose(x) ? ' · ' + esc(exDose(x)) : ''}</div></div>
-        </label>`;
-      }).join('') || '<p class="muted">No exercises match.</p>';
-  };
-  openSheet(`<h3>Add exercises</h3>
-    <div class="stack">
-      <input class="input" id="pick-q" placeholder="Search exercises or a muscle group, e.g. core">
-      <div class="list" id="pick-list">${render('')}</div>
-      <button class="btn block" id="pick-add">Add selected</button>
-    </div>`, sh => {
-    const chosen = new Set();
-    const list = sh.querySelector('#pick-list');
-    list.onchange = e => { if (e.target.checked) chosen.add(e.target.value); else chosen.delete(e.target.value); };
-    sh.querySelector('#pick-q').oninput = e => {
-      list.innerHTML = render(e.target.value);
-      list.querySelectorAll('input').forEach(i => (i.checked = chosen.has(i.value)));
-    };
-    sh.querySelector('#pick-add').onclick = async () => {
-      if (!chosen.size) return toast('Pick at least one');
-      await addItems(workoutId, [...chosen].map(id => byId(S.exercises, id)));
-      closeSheet(); route();
-    };
-  });
-}
 
 // ---------- Week ----------
 function renderWeek() {
@@ -2142,8 +2112,11 @@ function renderWeek() {
   });
 }
 
-function startPick(day) {
-  const go = () => { S.picking = new Set(); S.pickDay = day; route(); };
+// Pick videos and exercises from the Library for a new routine, or (with a target)
+// to add to an existing one.
+const pickTitle = () => { const w = S.pickTarget && byId(S.workouts, S.pickTarget); return w ? `Add to ${w.name}` : 'Pick exercises'; };
+function startPick(day, target = null) {
+  const go = () => { S.picking = new Set(); S.pickDay = day; S.pickTarget = target; route(); };
   if (location.hash === '#exercises') go();
   else { location.hash = '#exercises'; setTimeout(go, 0); }
 }
