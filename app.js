@@ -1940,7 +1940,7 @@ function renderWorkout(id) {
           <div class="mini">${t ? `<img src="${esc(t)}" alt="">` : ''}</div>
           <button class="grow" data-item="${it.id}" style="all:unset;cursor:pointer;flex:1;min-width:0">
             <div class="title">${esc(ex.name)}</div>
-            <div class="sub">${esc(exDose({ ...it, ...(it.reps == null && !it.seconds ? { reps: ex.reps, seconds: ex.seconds } : {}), each_side: ex.each_side }) || 'Set reps or time')} · rest ${it.rest_seconds}s</div>
+            <div class="sub">${esc(exDose({ ...it, ...(it.reps == null && !it.seconds ? { reps: ex.reps, seconds: ex.seconds } : {}), each_side: ex.each_side }) || (exWorkSecs(ex) ? `${fmtLen(exWorkSecs(ex))} video` : 'Set reps or time'))} · rest ${it.rest_seconds}s</div>
           </button>
           <div class="reorder" ${editable ? '' : 'hidden'}>
             <button class="icon-btn" data-move="${it.id}:-1" ${idx === 0 ? 'disabled' : ''} aria-label="Move up">${ICON.up}</button>
