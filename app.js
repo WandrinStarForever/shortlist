@@ -245,18 +245,18 @@ async function loadAll() {
     if (!snap) throw e;
     await readQueue();
     Object.assign(S, { cats: snap.cats, clips: snap.clips, exercises: snap.exercises, workouts: snap.workouts,
-      items: snap.items, schedule: snap.schedule, folders: snap.folders, logs: snap.logs, members: snap.members || [], loaded: true, offline: true });
+      items: snap.items, schedule: snap.schedule, folders: snap.folders, logs: snap.logs, members: snap.members || [], favs: new Set(snap.favs || []), loaded: true, offline: true });
     mergeQueued();
   }
   updateOfflineBar();
 }
 function snapshot() {
   const { cats, clips, exercises, workouts, items, schedule, folders, logs, members } = S;
-  OFF.saveSnapshot({ cats, clips, exercises, workouts, items, schedule, folders, logs, members });
+  OFF.saveSnapshot({ cats, clips, exercises, workouts, items, schedule, folders, logs, members, favs: [...(S.favs || [])] });
 }
 async function loadOnline() {
   await flushQueue();
-  const [cats, clips, exercises, workouts, items, schedule, folders, logs, exClips, admin, members] = await Promise.all([
+  const [cats, clips, exercises, workouts, items, schedule, folders, logs, exClips, admin, members, favs] = await Promise.all([
     sb.from('categories').select('*').order('position'),
     sb.from('clips').select('*').order('created_at', { ascending: false }),
     sb.from('exercises').select('*').order('created_at'),
@@ -268,6 +268,7 @@ async function loadOnline() {
     sb.from('exercise_clips').select('*'),
     sb.rpc('is_admin'),
     sb.from('household_members').select('*'),
+    sb.from('favorites').select('exercise_id'),
   ]);
   const err = [cats, clips, exercises, workouts, items, schedule, folders, logs].find(r => r.error);
   // Household's own videos for built-in exercises (older databases without the table just skip this).
@@ -277,6 +278,7 @@ async function loadOnline() {
   }
   S.isAdmin = !admin.error && admin.data === true;
   S.members = members && !members.error ? members.data : [];
+  S.favs = new Set(favs && !favs.error ? favs.data.map(r => r.exercise_id) : []);
   if (err) throw err.error;
   S.folders = folders.data;
   S.logs = logs.data;
@@ -635,12 +637,18 @@ function chooseExerciseSheet(title, pick) {
     const f = q0.toLowerCase();
     const fname = x => (byId(S.folders, exFolderId(x)) || {}).name || '';
     const recent = [...new Set(S.logs.map(l => l.exercise_id))].slice(0, 6).map(id => byId(S.exercises, id)).filter(Boolean);
+    const favList = S.exercises.filter(x => isFav(x.id)).sort((a, b) => a.name.localeCompare(b.name));
     const all = S.exercises.filter(x => !f || x.name.toLowerCase().includes(f) || fname(x).toLowerCase().includes(f) || (x.equipment || '').toLowerCase().includes(f))
-      .sort((a, b) => a.name.localeCompare(b.name));
+      .sort((a, b) => (isFav(b.id) - isFav(a.id)) || a.name.localeCompare(b.name));
     const row = x => `<button class="item ex-row" data-pickex="${x.id}"><div class="grow" style="text-align:left">
-      <div class="title">${esc(x.name)}</div><div class="sub">${esc(fname(x) || 'No folder')}</div></div></button>`;
-    return (!f && recent.length ? `<h2>Recent</h2><div class="list">${recent.map(row).join('')}</div><h2>All</h2>` : '') +
-      `<div class="list">${all.map(row).join('') || '<p class="muted">No match.</p>'}</div>`;
+      <div class="title">${isFav(x.id) ? '<span class="fav-mark" aria-label="Favorite">\u2605</span> ' : ''}${esc(x.name)}</div><div class="sub">${esc(fname(x) || 'No folder')}</div></div></button>`;
+    // A long list is slow on phones: show the first 40 and ask to search for the rest.
+    const LIMIT = 40, shown = all.slice(0, LIMIT);
+    const more = all.length > LIMIT ? `<p class="muted small" style="text-align:center">${all.length - LIMIT} more \u2014 type to search.</p>` : '';
+    return (!f && favList.length ? `<h2>\u2605 Favorites</h2><div class="list">${favList.map(row).join('')}</div>` : '') +
+      (!f && recent.length ? `<h2>Recent</h2><div class="list">${recent.map(row).join('')}</div>` : '') +
+      (!f && (favList.length || recent.length) ? '<h2>All</h2>' : '') +
+      `<div class="list">${shown.map(row).join('') || '<p class="muted">No match.</p>'}</div>${more}`;
   };
   openSheet(`<h3>${esc(title)}</h3>
     <input class="input" id="choose-q" placeholder="Search exercises or a muscle group">
@@ -650,6 +658,19 @@ function chooseExerciseSheet(title, pick) {
     wire();
   });
 }
+
+// ---------- Favorites (each person's own) ----------
+const isFav = id => !!(S.favs && S.favs.has(id));
+async function toggleFav(id) {
+  if (S.offline) return toast('Favorites need a connection');
+  S.favs = S.favs || new Set();
+  const on = !S.favs.has(id);
+  on ? S.favs.add(id) : S.favs.delete(id);
+  const r = on ? await sb.from('favorites').insert({ exercise_id: id }) : await sb.from('favorites').delete().eq('exercise_id', id);
+  if (r.error && !/duplicate/i.test(r.error.message)) { on ? S.favs.delete(id) : S.favs.add(id); toast('Could not save the favorite'); return !on; }
+  return on;
+}
+const STAR = on => on ? '\u2605' : '\u2606';
 
 // ---------- Logging ----------
 function logsFor(exId) { return S.logs.filter(l => l.exercise_id === exId); }
@@ -1024,11 +1045,12 @@ function renderExercises(folderId) {
     ? '<button class="btn ghost" id="pick-cancel">Cancel</button>'
     : '<button class="btn secondary" id="pick-start">Build routine</button>');
   const folders = foldersOf('Workout');
+  const favOnly = folderId === 'fav';
   const active = folderId && folders.some(f => f.id === folderId) ? folderId : null;
   const query = (S.exQuery || '').toLowerCase();
   const eq = S.exEquip || '';
   const matches = S.exercises.filter(x => (!query || x.name.toLowerCase().includes(query)) && (!active || exFolderId(x) === active)
-    && (!eq || x.equipment === eq));
+    && (!eq || x.equipment === eq) && (!favOnly || isFav(x.id)));
   const usedEquip = EQUIPMENT.filter(e => S.exercises.some(x => x.equipment === e));
   const groups = [...folders.map(f => ({ f, list: matches.filter(x => exFolderId(x) === f.id) })),
     { f: { name: 'Not in a folder', id: null }, list: matches.filter(x => !exFolderId(x) || !folders.some(f => f.id === exFolderId(x))) }]
@@ -1041,15 +1063,17 @@ function renderExercises(folderId) {
       <div class="mini ${clip ? '' : 'novid'}">${t ? `<img src="${esc(t)}" alt="" loading="lazy" decoding="async">` : clip ? ICON.film : ''}</div>
       <div class="grow" style="text-align:left"><div class="title">${esc(x.name)}</div>
         <div class="sub">${esc([x.equipment, exDose(x)].filter(Boolean).join(' \u00b7 '))}${clip ? `${x.equipment || exDose(x) ? ' \u00b7 ' : ''}\u25B6 video` : ''}</div></div>
+      ${picking ? '' : `<span class="fav-btn ${isFav(x.id) ? 'on' : ''}" role="button" tabindex="0" data-fav="${x.id}" aria-pressed="${isFav(x.id)}" aria-label="Favorite ${esc(x.name)}">${STAR(isFav(x.id))}</span>`}
     </button>`;
   };
   // Phones struggle with hundreds of rows and pictures at once, so each group shows
   // a page of exercises with "Show more" (a bigger page inside one folder or a search).
-  const PAGE = active || query || eq ? 40 : 12;
+  const PAGE = active || favOnly || query || eq ? 40 : 12;
   view.innerHTML = `
     ${libSwitch('exercises')}
     <div class="chips folder-chips" style="margin-top:10px">
-      <a class="chip small-chip ${!active ? 'active' : ''}" href="#exercises">All</a>
+      <a class="chip small-chip ${!active && !favOnly ? 'active' : ''}" href="#exercises">All</a>
+      <a class="chip small-chip ${favOnly ? 'active' : ''}" href="#exercises/fav">\u2605 Favorites</a>
       ${folders.map(f => `<a class="chip small-chip ${f.id === active ? 'active' : ''}" href="#exercises/${f.id}">${esc(f.name)}</a>`).join('')}
       ${picking ? '' : '<button class="chip small-chip" id="manage-folders">Folders\u2026</button>'}
     </div>
@@ -1063,7 +1087,8 @@ function renderExercises(folderId) {
     ${groups.map((g, gi) => `<h2>${esc(g.f.name)} <span class="muted">\u00b7 ${g.list.length}</span></h2>
       <div class="list" data-group="${gi}">${g.list.slice(0, PAGE).map(row).join('')}</div>
       ${g.list.length > PAGE ? `<button class="btn ghost block more-ex" data-more="${gi}">Show more (${g.list.length - PAGE} more)</button>` : ''}`).join('') ||
-      `<div class="card empty" style="margin-top:12px"><strong>No exercises found</strong>Tap + New to add one.</div>`}
+      (favOnly && !query && !eq ? `<div class="card empty" style="margin-top:12px"><strong>No favorites yet</strong>Tap the \u2606 next to an exercise to add it here.</div>`
+        : `<div class="card empty" style="margin-top:12px"><strong>No exercises found</strong>Tap + New to add one.</div>`)}
     ${picking ? `<div class="pick-bar"><span><b id="pick-count">${S.picking.size}</b> picked</span>
       <button class="btn accent" id="pick-done" ${S.picking.size ? '' : 'disabled'}>Make routine</button></div>` : ''}`;
   $('#fab').hidden = true;
@@ -1086,7 +1111,15 @@ function renderExercises(folderId) {
     if (left > 0) b.textContent = `Show more (${left} more)`; else b.remove();
   });
   // One handler for all rows (cheaper than one per row, and covers rows added by Show more).
-  view.onclick = e => {
+  view.onclick = async e => {
+    const star = e.target.closest && e.target.closest('[data-fav]');
+    if (star) {
+      e.stopPropagation(); e.preventDefault();
+      const on = await toggleFav(star.dataset.fav);
+      star.classList.toggle('on', on); star.textContent = STAR(on); star.setAttribute('aria-pressed', on);
+      if (favOnly && !on) { const r = star.closest('[data-ex]'); if (r) r.remove(); }
+      return;
+    }
     const b = e.target.closest && e.target.closest('[data-ex]');
     if (!b || !view.contains(b)) return;
     if (picking) {
@@ -1717,7 +1750,8 @@ function exerciseSheet(clip, ex, opts = {}) {
   ex = ex || { name: '', start_sec: null, end_sec: null, reps: null, seconds: null, each_side: false, folder_id: opts.folderId || (clip && clip.folder_id) || null, equipment: opts.equipment || null };
   clip = clip || (ex.clip_id ? byId(S.clips, ex.clip_id) : null);
   const canSeek = clip && S.player && S.player.canSeek && location.hash === `#clip/${clip.id}`;
-  openSheet(`<h3>${isNew ? (clip ? 'Cut an exercise' : 'New exercise') : locked ? esc(ex.name) : 'Edit exercise'}</h3>
+  openSheet(`<div class="sheet-head"><h3>${isNew ? (clip ? 'Cut an exercise' : 'New exercise') : locked ? esc(ex.name) : 'Edit exercise'}</h3>
+    ${!isNew && ex.id ? `<button type="button" class="btn secondary fav-toggle ${isFav(ex.id) ? 'on' : ''}" id="ex-fav" aria-pressed="${isFav(ex.id)}">${STAR(isFav(ex.id))} Favorite</button>` : ''}</div>
     ${locked ? `<p class="small muted stock-note">${STOCK_BADGE} Built-in exercise. You can add your own video, log sets and use it in routines.</p>` : ''}
     <form class="stack ${locked ? 'locked' : ''}" id="ex-form">
       <fieldset ${locked ? 'disabled' : ''} style="all:unset;display:contents">
@@ -1750,6 +1784,12 @@ function exerciseSheet(clip, ex, opts = {}) {
       ${!isNew && !opts.inWorkout ? '<button class="btn secondary block" type="button" id="ex-to-workout">Add to a workout</button>' : ''}
       ${isNew || locked ? '' : '<button class="btn danger block" type="button" id="del-ex">Delete exercise</button>'}
     </form>`, sh => {
+    const favB = sh.querySelector('#ex-fav');
+    if (favB) favB.onclick = async () => {
+      const on = await toggleFav(ex.id);
+      favB.classList.toggle('on', on); favB.setAttribute('aria-pressed', on); favB.textContent = `${STAR(on)} Favorite`;
+      const star = view.querySelector(`[data-fav="${ex.id}"]`); if (star) { star.classList.toggle('on', on); star.textContent = STAR(on); }
+    };
     const f = sh.querySelector('#ex-form');
     sh.querySelectorAll('[data-now]').forEach(b => b.onclick = () => {
       const t = S.player && S.player.getTime();

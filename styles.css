@@ -429,3 +429,11 @@ details.r-folder .item { box-shadow: none; background: var(--bg, #f6f4ef); }
   body.playing .player { max-height: 30vh; }
   body.playing .big-num { font-size: 44px; }
 }
+
+/* Favorites */
+.fav-btn { flex: none; font-size: 24px; line-height: 1; padding: 10px 6px; color: #b8c2bf; cursor: pointer; }
+.fav-btn.on, .fav-mark { color: #e0a800; }
+.sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.sheet-head h3 { margin-right: auto; }
+.fav-toggle { flex: none; padding: 8px 12px; min-height: 0; }
+.fav-toggle.on { color: #a77a00; }
