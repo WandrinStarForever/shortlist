@@ -245,18 +245,18 @@ async function loadAll() {
     if (!snap) throw e;
     await readQueue();
     Object.assign(S, { cats: snap.cats, clips: snap.clips, exercises: snap.exercises, workouts: snap.workouts,
-      items: snap.items, schedule: snap.schedule, folders: snap.folders, logs: snap.logs, members: snap.members || [], favs: new Set(snap.favs || []), loaded: true, offline: true });
+      items: snap.items, schedule: snap.schedule, folders: snap.folders, logs: snap.logs, members: snap.members || [], favs: new Set(snap.favs || []), favClips: new Set(snap.favClips || []), loaded: true, offline: true });
     mergeQueued();
   }
   updateOfflineBar();
 }
 function snapshot() {
   const { cats, clips, exercises, workouts, items, schedule, folders, logs, members } = S;
-  OFF.saveSnapshot({ cats, clips, exercises, workouts, items, schedule, folders, logs, members, favs: [...(S.favs || [])] });
+  OFF.saveSnapshot({ cats, clips, exercises, workouts, items, schedule, folders, logs, members, favs: [...(S.favs || [])], favClips: [...(S.favClips || [])] });
 }
 async function loadOnline() {
   await flushQueue();
-  const [cats, clips, exercises, workouts, items, schedule, folders, logs, exClips, admin, members, favs] = await Promise.all([
+  const [cats, clips, exercises, workouts, items, schedule, folders, logs, exClips, admin, members, favs, favClips] = await Promise.all([
     sb.from('categories').select('*').order('position'),
     sb.from('clips').select('*').order('created_at', { ascending: false }),
     sb.from('exercises').select('*').order('created_at'),
@@ -269,6 +269,7 @@ async function loadOnline() {
     sb.rpc('is_admin'),
     sb.from('household_members').select('*'),
     sb.from('favorites').select('exercise_id'),
+    sb.from('favorite_clips').select('clip_id'),
   ]);
   const err = [cats, clips, exercises, workouts, items, schedule, folders, logs].find(r => r.error);
   // Household's own videos for built-in exercises (older databases without the table just skip this).
@@ -279,6 +280,7 @@ async function loadOnline() {
   S.isAdmin = !admin.error && admin.data === true;
   S.members = members && !members.error ? members.data : [];
   S.favs = new Set(favs && !favs.error ? favs.data.map(r => r.exercise_id) : []);
+  S.favClips = new Set(favClips && !favClips.error ? favClips.data.map(r => r.clip_id) : []);
   if (err) throw err.error;
   S.folders = folders.data;
   S.logs = logs.data;
@@ -671,6 +673,17 @@ async function toggleFav(id) {
   return on;
 }
 const STAR = on => on ? '\u2605' : '\u2606';
+const isFavClip = id => !!(S.favClips && S.favClips.has(id));
+async function toggleFavClip(id) {
+  if (S.offline) return toast('Favorites need a connection');
+  S.favClips = S.favClips || new Set();
+  const on = !S.favClips.has(id);
+  on ? S.favClips.add(id) : S.favClips.delete(id);
+  const r = on ? await sb.from('favorite_clips').insert({ clip_id: id }) : await sb.from('favorite_clips').delete().eq('clip_id', id);
+  if (r.error && !/duplicate/i.test(r.error.message)) { on ? S.favClips.delete(id) : S.favClips.add(id); toast('Could not save the favorite'); return !on; }
+  return on;
+}
+const clipStar = c => `<span class="fav-btn ${isFavClip(c.id) ? 'on' : ''}" role="button" tabindex="0" data-favclip="${c.id}" aria-pressed="${isFavClip(c.id)}" aria-label="Favorite ${esc(c.title || 'video')}">${STAR(isFavClip(c.id))}</span>`;
 
 // ---------- Logging ----------
 function logsFor(exId) { return S.logs.filter(l => l.exercise_id === exId); }
@@ -921,6 +934,7 @@ function clipTile(c, picking = false) {
       <div class="tile-title">${esc(c.title || 'Untitled video')}</div>${sub}</a>`;
   }
   return `<a class="tile" href="#clip/${c.id}">${clipThumbHTML(c, c.category === 'Workout' && n > 1 ? n : 0)}
+    <span class="tile-star">${clipStar(c)}</span>
     <div class="tile-title">${esc(c.title || 'Untitled video')}</div>${sub}</a>`;
 }
 
@@ -941,7 +955,8 @@ function clipRow(c, picking = false) {
     ${picking ? `<span class="tick-box">${picked ? '\u2713' : ''}</span>` : ''}
     <div class="mini ${t ? '' : 'novid'}">${t ? `<img src="${esc(t)}" alt="" loading="lazy">` : ''}</div>
     <div class="grow"><div class="title">${esc(c.title || 'Untitled video')} ${c.is_stock ? STOCK_BADGE : ''}</div>
-      <div class="sub">${esc(bits.join(' \u00b7 '))}<span class="off-badge" hidden> \u00b7 \u2713 on phone</span></div></div></a>`;
+      <div class="sub">${esc(bits.join(' \u00b7 '))}<span class="off-badge" hidden> \u00b7 \u2713 on phone</span></div></div>
+    ${picking ? '' : clipStar(c)}</a>`;
 }
 const clipList = (clips, picking, style = '') => libMode() === 'compact'
   ? `<div class="list" ${style}>${clips.map(c => clipRow(c, picking)).join('')}</div>`
@@ -957,10 +972,11 @@ function renderLibrary(cat, folderId) {
     let saved = null; try { saved = localStorage.getItem('libCat'); } catch {}
     cat = saved || 'Workout';
   } else { try { localStorage.setItem('libCat', cat); } catch {} }
-  const active = cat && S.cats.some(c => c.name === cat) ? cat : 'All';
-  const folders = active === 'All' ? [] : foldersOf(active);
+  const favView = cat === 'fav';
+  const active = favView ? 'fav' : cat && S.cats.some(c => c.name === cat) ? cat : 'All';
+  const folders = active === 'All' || favView ? [] : foldersOf(active);
   const activeFolder = folderId && folders.some(f => f.id === folderId) ? folderId : null;
-  let list = active === 'All' ? myClips() : myClips().filter(c => c.category === active);
+  let list = favView ? myClips().filter(c => isFavClip(c.id)) : active === 'All' ? myClips() : myClips().filter(c => c.category === active);
   if (activeFolder) list = list.filter(c => c.folder_id === activeFolder);
   // Where the videos come from: the household's own, or examples picked by Snipset.
   const hasStock = myClips().some(c => c.is_stock);
@@ -971,7 +987,8 @@ function renderLibrary(cat, folderId) {
 
   let body;
   if (!list.length) {
-    body = `<div class="card empty" style="margin-top:12px"><strong>No videos here yet</strong>
+    body = favView ? `<div class="card empty" style="margin-top:12px"><strong>No favorite videos yet</strong>Tap the \u2606 on a video to add it here.</div>`
+      : `<div class="card empty" style="margin-top:12px"><strong>No videos here yet</strong>
       ${activeFolder ? 'Move videos into this folder from a video\u2019s edit button, or save a new one.' : 'Share a video to Snipset from Facebook or YouTube, or tap + to paste a link.'}</div>`;
   } else if (active !== 'All' && !activeFolder && folders.length) {
     // grouped by folder
@@ -993,10 +1010,12 @@ function renderLibrary(cat, folderId) {
         <button data-view="gallery" class="${libMode() === 'gallery' ? 'on' : ''}">\u25A6 Gallery</button></div>
     </div>
     <div class="chips" id="cats" style="margin-top:8px">
-      ${['All', ...S.cats.map(c => c.name)].map(n => `<a class="chip ${n === active ? 'active' : ''}" href="${hrefFor(n)}">${esc(n)}</a>`).join('')}
+      <a class="chip ${active === 'All' ? 'active' : ''}" href="${hrefFor('All')}">All</a>
+      <a class="chip ${favView ? 'active' : ''}" href="#library/fav">\u2605 Favorites</a>
+      ${S.cats.map(c => c.name).map(n => `<a class="chip ${n === active ? 'active' : ''}" href="${hrefFor(n)}">${esc(n)}</a>`).join('')}
       ${picking ? '' : '<button class="chip" id="new-cat">+ Category</button>'}
     </div>
-    ${active !== 'All' ? `<div class="chips folder-chips">
+    ${active !== 'All' && !favView ? `<div class="chips folder-chips">
       <a class="chip small-chip ${!activeFolder ? 'active' : ''}" href="${hrefFor(active)}">All ${esc(active.toLowerCase())}</a>
       ${folders.map(f => `<a class="chip small-chip ${f.id === activeFolder ? 'active' : ''}" href="${hrefFor(active, f.id)}">${esc(f.name)}</a>`).join('')}
       ${picking ? '' : '<button class="chip small-chip" id="manage-folders">Folders\u2026</button>'}
@@ -1013,6 +1032,14 @@ function renderLibrary(cat, folderId) {
   view.querySelectorAll('.clip-row[data-path]').forEach(async r => {
     if (await OFF.isVideoSaved(r.dataset.path)) { const b = r.querySelector('.off-badge'); if (b) b.hidden = false; }
   });
+  if (!picking) view.onclick = async e => {
+    const star = e.target.closest && e.target.closest('[data-favclip]');
+    if (!star) return;
+    e.preventDefault(); e.stopPropagation();
+    const on = await toggleFavClip(star.dataset.favclip);
+    star.classList.toggle('on', on); star.textContent = STAR(on); star.setAttribute('aria-pressed', on);
+    if (favView && !on) { const r = star.closest('.clip-row, .tile'); if (r) r.remove(); }
+  };
   const nc = $('#new-cat'); if (nc) nc.onclick = () => newCategorySheet(name => (location.hash = hrefFor(name)));
   const mf = $('#manage-folders'); if (mf) mf.onclick = () => manageFoldersSheet(active);
   const ps = $('#pick-start'); if (ps) ps.onclick = () => startPick(null);
@@ -1551,7 +1578,10 @@ function renderClip(id) {
   if (!clip) { location.hash = '#library'; return; }
   setTitle(clip.title || 'Video', `
     ${clip.url ? `<a class="icon-btn" href="${esc(clip.url)}" target="_blank" rel="noopener" aria-label="Open original">${ICON.link}</a>` : ''}
+    <button class="icon-btn fav-head ${isFavClip(clip.id) ? 'on' : ''}" id="clip-fav" aria-pressed="${isFavClip(clip.id)}" aria-label="Favorite">${STAR(isFavClip(clip.id))}</button>
     ${canEdit(clip) ? `<button class="icon-btn" id="clip-edit" aria-label="Edit">${ICON.edit}</button>` : ''}`);
+  const cf = $('#clip-fav');
+  if (cf) cf.onclick = async () => { const on = await toggleFavClip(clip.id); cf.classList.toggle('on', on); cf.textContent = STAR(on); cf.setAttribute('aria-pressed', on); };
   const exs = S.exercises.filter(e => e.clip_id === id);
   const clipLocked = !canEdit(clip);
   view.innerHTML = `

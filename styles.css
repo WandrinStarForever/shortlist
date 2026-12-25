@@ -437,3 +437,10 @@ details.r-folder .item { box-shadow: none; background: var(--bg, #f6f4ef); }
 .sheet-head h3 { margin-right: auto; }
 .fav-toggle { flex: none; padding: 8px 12px; min-height: 0; }
 .fav-toggle.on { color: #a77a00; }
+
+.clip-row .fav-btn { margin-left: auto; }
+.tile { position: relative; }
+.tile-star { position: absolute; top: 4px; right: 4px; z-index: 2; }
+.tile-star .fav-btn { display: inline-block; background: rgba(255,255,255,.85); border-radius: 999px; font-size: 20px; padding: 6px 8px; }
+.fav-head { font-size: 24px; color: #b8c2bf; }
+.fav-head.on { color: #e0a800; }
