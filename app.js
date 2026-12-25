@@ -71,7 +71,10 @@ async function uploadVideoFile(file, status = () => {}) {
   const ready = await prepareVideo(file, p => status(`Shrinking video\u2026 ${Math.round(p * 100)}%`));
   status('Uploading\u2026');
   const ext = (ready.name.match(/\.(\w+)$/) || [, 'mp4'])[1].toLowerCase();
-  const path = `${crypto.randomUUID()}.${ext}`;
+  // Each household's files go in its own folder, which only that household can open.
+  const me = S.session && S.session.user && S.session.user.id;
+  const hh = (S.members || []).find(m => m.user_id === me);
+  const path = `${hh ? hh.household_id + '/' : ''}${crypto.randomUUID()}.${ext}`;
   const { error } = await sb.storage.from('videos').upload(path, ready, { contentType: ready.type || 'video/mp4' });
   if (error) throw new Error(error.message);
   let thumb = null;
