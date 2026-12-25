@@ -10,3 +10,4 @@ drop policy if exists favorites_own on public.favorites;
 create policy favorites_own on public.favorites for all to authenticated
   using (user_id = auth.uid()) with check (user_id = auth.uid());
 select count(*) as favorites from public.favorites;
+grant select, insert, delete on public.favorites to authenticated;
