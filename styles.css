@@ -420,3 +420,12 @@ details.r-folder .item { box-shadow: none; background: var(--bg, #f6f4ef); }
 
 .notes-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; min-height: 36px; }
 .notes-bar .btn { padding: 6px 16px; min-height: 0; }
+
+/* Easier tapping on phones */
+.view-all { display: inline-block; padding: 10px 4px; margin: -10px -4px; }
+.chip.small-chip, .seg button, .seg a { min-height: 38px; display: inline-flex; align-items: center; justify-content: center; }
+/* Short screens: smaller video and timer so the weight and reps boxes stay in view */
+@media (max-height: 720px) {
+  body.playing .player { max-height: 30vh; }
+  body.playing .big-num { font-size: 44px; }
+}

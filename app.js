@@ -505,7 +505,8 @@ function renderHome() {
   const weekLogs = S.logs.filter(l => new Date(l.performed_at) >= weekStart);
   const daysTrained = new Set(weekLogs.map(l => dayKey(l.performed_at))).size;
   const plannedDays = new Set(S.schedule.map(s => s.day_of_week)).size;
-  const recent = myClips().filter(c => c.category !== 'Recipes').slice(0, 3);
+  // Only videos the household saved itself (Snipset examples weren't "saved" by them).
+  const recent = myClips().filter(c => c.category !== 'Recipes' && !c.is_stock).slice(0, 3);
   view.innerHTML = `
     <p class="muted" style="margin:0 2px 12px">${esc(date)}</p>
     ${(() => {
@@ -557,7 +558,7 @@ function renderHome() {
       <button type="button" class="quick" id="home-build"><span class="mt-icon">${HOME_ICONS.routines}</span><span><b>Build a routine</b><small>Choose exercises</small></span></button>
     </div>
     <button type="button" class="btn ghost block" id="home-log" style="margin-top:4px">${HOME_ICONS.log} Log a set for any exercise</button>
-    ${recent.length ? `<div class="row spread" style="margin-top:14px"><h2 style="margin:0">Recently saved</h2><a href="#library" class="small">View all</a></div>
+    ${recent.length ? `<div class="row spread" style="margin-top:14px"><h2 style="margin:0">Recently saved</h2><a href="#library" class="small view-all">View all</a></div>
     <div class="list" style="margin-top:8px">${recent.map(c => {
       const t = thumbFor(c); const n = S.exercises.filter(x => x.clip_id === c.id).length;
       return `<a class="item" href="#clip/${c.id}"><div class="mini ${t ? '' : 'novid'}">${t ? `<img src="${esc(t)}" alt="">` : ''}</div>
@@ -1892,7 +1893,7 @@ function renderWorkout(id) {
           <div class="mini">${t ? `<img src="${esc(t)}" alt="">` : ''}</div>
           <button class="grow" data-item="${it.id}" style="all:unset;cursor:pointer;flex:1;min-width:0">
             <div class="title">${esc(ex.name)}</div>
-            <div class="sub">${esc(exDose({ ...it, each_side: ex.each_side }) || 'Set reps or time')} · rest ${it.rest_seconds}s</div>
+            <div class="sub">${esc(exDose({ ...it, ...(it.reps == null && !it.seconds ? { reps: ex.reps, seconds: ex.seconds } : {}), each_side: ex.each_side }) || 'Set reps or time')} · rest ${it.rest_seconds}s</div>
           </button>
           <div class="reorder" ${editable ? '' : 'hidden'}>
             <button class="icon-btn" data-move="${it.id}:-1" ${idx === 0 ? 'disabled' : ''} aria-label="Move up">${ICON.up}</button>
