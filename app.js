@@ -106,6 +106,8 @@ const ICON = {
   vol: '<svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4zM16 9a4 4 0 0 1 0 6"/></svg>',
   mute: '<svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4zM17 9l5 6M22 9l-5 6"/></svg>',
   film: '<svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M10 9l5 3-5 3z"/></svg>',
+  folder: '<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
+  upload: '<svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg>',
 };
 
 function toast(msg) {
@@ -179,7 +181,7 @@ function clipThumbHTML(clip, count) {
   const t = thumbFor(clip);
   return `<div class="thumb">
     ${t ? `<img src="${esc(t)}" alt="" loading="lazy">` : `<div class="placeholder">${ICON.film}</div>`}
-    <span class="badge">${esc(clip.platform)}</span>
+    <span class="badge">${esc(PLATFORM_LABEL[clip.platform] || clip.platform)}</span>
     ${count ? `<span class="count">${count} ex</span>` : ''}
   </div>`;
 }
@@ -1052,7 +1054,7 @@ function clipRow(c, picking = false) {
     ${picking ? `<span class="tick-box">${picked ? '\u2713' : ''}</span>` : ''}
     <div class="mini ${t ? '' : 'novid'}">${t ? `<img src="${esc(t)}" alt="" loading="lazy">` : ''}</div>
     <div class="grow"><div class="title">${esc(c.title || 'Untitled video')} ${c.is_stock ? STOCK_BADGE : ''}</div>
-      <div class="sub">${esc(bits.join(' \u00b7 '))}<span class="off-badge" hidden> \u00b7 \u2713 on phone</span></div></div>
+      <div class="sub">${esc(bits.join(' \u00b7 '))}<span class="off-badge" hidden> \u00b7 \u2713 Available offline</span></div></div>
     ${picking ? '' : clipStar(c)}</a>`;
 }
 const clipList = (clips, picking, style = '') => libMode() === 'compact'
@@ -1615,7 +1617,7 @@ function openAddSheet(prefill = {}) {
         placeholder="Paste a Facebook, YouTube, Instagram or TikTok link" ${url || file ? '' : 'autofocus'}></label>
       <div class="row" id="add-preview" style="gap:12px"></div>
       <div class="file-row">
-        <label class="btn secondary" style="flex:none">\u{1F3AC} Video file<input type="file" name="file" accept="video/*" hidden></label>
+        <label class="btn secondary icon-label" style="flex:none">${ICON.upload} Video file<input type="file" name="file" accept="video/*" hidden></label>
         <span class="small muted" id="file-label">${file ? esc(file.name || 'Shared video') : 'Optional: a video file you own or have permission to use'}</span>
       </div>
       <label class="field" id="attach-wrap" hidden>This video file is for
@@ -1777,13 +1779,13 @@ function renderClip(id) {
   view.innerHTML = `
     <div class="player ${clip.platform === 'youtube' && !/\/shorts\//.test(clip.url) ? 'landscape' : ''}" id="player"></div>
     <div class="row spread" style="margin-top:10px">
-      <span class="muted small">${esc(clip.category)} · ${clip.storage_path ? 'your video file' : esc(clip.platform)}</span>
+      <span class="muted small">${esc(clip.category)} · ${clip.storage_path ? 'Your video file' : esc(PLATFORM_LABEL[clip.platform] || clip.platform)}</span>
       <span class="muted small" id="now"></span>
     </div>
     ${clip.is_stock ? `<p class="small muted stock-note" style="margin-top:8px">${STOCK_BADGE} An example video picked by Snipset.</p>` : ''}
     <div class="file-row" style="margin-top:8px" ${(clip.platform === 'facebook' && !clip.storage_path) || clipLocked ? 'hidden' : ''}>
-      <label class="btn ${clip.storage_path || clip.platform === 'youtube' ? 'ghost' : 'secondary'}" style="flex:none">
-        ${clip.storage_path ? 'Replace video file' : '\u{1F3AC} Use my own video file'}<input type="file" id="attach" accept="video/*" hidden></label>
+      <label class="btn icon-label ${clip.storage_path || clip.platform === 'youtube' ? 'ghost' : 'secondary'}" style="flex:none">
+        ${ICON.upload} ${clip.storage_path ? 'Replace video file' : 'Attach a video file'}<input type="file" id="attach" accept="video/*" hidden></label>
       <span class="small muted" id="attach-status">${clip.storage_path || clip.platform === 'youtube' ? '' : 'If it won\u2019t play here, open the original, or attach a video you own or have permission to use.'}</span>
     </div>
     ${clip.category === 'Workout' || exs.length ? `
@@ -2117,7 +2119,7 @@ function routineGroupsHTML(list, section) {
   return names.map(n => {
     const ws = list.filter(w => folderName(w) === n), key = section + ':' + n;
     return `<details class="r-folder" data-key="${esc(key)}" ${openRoutineFolders.has(key) ? 'open' : ''}>
-      <summary><span class="r-folder-icon" aria-hidden="true">\u{1F4C1}</span><span class="title">${esc(n)}</span>
+      <summary><span class="r-folder-icon" aria-hidden="true">${ICON.folder}</span><span class="title">${esc(n)}</span>
         <span class="muted small">${ws.length} routine${ws.length === 1 ? '' : 's'}</span></summary>
       <div class="stack">${ws.map(w => workoutCard(w, true)).join('')}</div></details>`;
   }).join('') + (loose.length ? `<div class="stack"${names.length ? ' style="margin-top:10px"' : ''}>${loose.map(w => workoutCard(w, true)).join('')}</div>` : '');
