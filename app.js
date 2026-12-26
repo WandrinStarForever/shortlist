@@ -562,7 +562,7 @@ function renderHome() {
         }
         if (inProgress) return '';
         return `<div class="hero-row"><div class="grow"><div class="hero-title">${esc(w.name)}</div>
-          <div class="hero-sub">${esc(routineCountLabel(w))} \u00b7 about ${st.mins} min</div></div>
+          <div class="hero-sub">${esc(routineCountLabel(w))} \u00b7 ${durLabel(st)}</div></div>
           ${st.count ? `<a class="btn accent" href="#play/${w.id}">${ICON.play} Start</a>` : `<a class="btn secondary" href="#workout/${w.id}">Add exercises</a>`}</div>`;
       }).join('') || '<div class="hero-sub">Finish your unfinished workout above.</div>' : `<div class="hero-title">Nothing planned today</div>
         <div class="hero-sub">Pick a routine to do now, or plan your week.</div>
@@ -1086,14 +1086,18 @@ function renderHistory() {
 
 function workoutStats(w) {
   const items = S.items.filter(i => i.workout_id === w.id);
-  let secs = 0;
+  let secs = 0, unknown = false;
   for (const i of items) {
     const ex = byId(S.exercises, i.exercise_id) || {};
-    const work = i.seconds || exWorkSecs(ex) || (i.reps || ex.reps || 10) * 3;
+    const known = i.seconds || exWorkSecs(ex);
+    if (!known && isFollowAlong(ex)) { unknown = true; continue; } // a video whose length isn't known yet
+    const work = known || (i.reps || ex.reps || 10) * 3;
     secs += (i.sets || 1) * (work * (ex.each_side ? 2 : 1) + (i.rest_seconds || 0));
   }
-  return { count: items.length, mins: Math.max(1, Math.round(secs / 60)) };
+  return { count: items.length, mins: Math.max(1, Math.round(secs / 60)), secs, unknown };
 }
+// "about 18 min", or "length not set" when it's only videos of unknown length.
+const durLabel = st => st.unknown ? (st.secs ? `about ${st.mins} min + video` : 'video length not set') : `about ${st.mins} min`;
 // "by you" / "by Mervi" for routines in a household with more than one person.
 function madeBy(w) {
   if (w.is_stock || !w.created_by || !S.members || S.members.length < 2) return '';
@@ -1114,7 +1118,7 @@ function workoutCard(w, withStart) {
   return `<div class="item">
     <a class="grow" href="#workout/${w.id}" style="color:inherit;text-decoration:none">
       <div class="title">${esc(w.name)} ${w.is_stock ? STOCK_BADGE : ''}</div>
-      <div class="sub">${esc(routineCountLabel(w))} · about ${st.mins} min${by ? ` · ${by}` : ''}</div>
+      <div class="sub">${esc(routineCountLabel(w))} · ${durLabel(st)}${by ? ` · ${by}` : ''}</div>
     </a>
     ${withStart && st.count ? `<a class="btn accent" href="#play/${w.id}">${ICON.play} Start</a>` : ''}
   </div>`;
@@ -2272,7 +2276,7 @@ function renderWorkout(id) {
   const st = workoutStats(w);
   view.innerHTML = `
     ${w.is_stock ? `<div class="card stock-note">${STOCK_BADGE} <span>An example routine from Snipset.${editable ? ' You can edit it as admin.' : ' Copy it to change the exercises, sets or rest.'}</span></div>` : ''}
-    ${items.length ? `<a class="btn accent big block" href="#play/${w.id}">${ICON.play} Start workout · ~${st.mins} min</a>` : ''}
+    ${items.length ? `<a class="btn accent big block" href="#play/${w.id}">${ICON.play} Start workout${st.unknown && !st.secs ? "" : ` · ~${st.mins} min${st.unknown ? "+" : ""}`}</a>` : ''}
     ${w.is_stock ? '<button class="btn secondary block" id="w-copy" style="margin-top:8px">Copy to my routines</button>' : ''}
     ${S.isAdmin && (!w.is_stock || w.household_id) ? `<button class="btn secondary block" id="w-publish" style="margin-top:8px">${w.is_stock ? 'Move back to household routines' : 'Make it a Snipset example'}</button>` : ''}
     ${workoutPaths(id).length ? `<button class="btn secondary block" id="w-offline" style="margin-top:8px">\u2B07 Download for offline</button>` : ''}
@@ -2449,7 +2453,7 @@ function renderWeek() {
           const done = finishedOn(w.id, key);
           return `<div class="plan-item ${done ? 'done' : ''}">
             <a href="#workout/${w.id}" class="grow"><div class="title">${esc(w.name)}${done ? ' <span class="done-label">\u2713 Done</span>' : ''}</div>
-              <div class="sub">${esc(routineCountLabel(w))} \u00b7 about ${st.mins} min</div></a>
+              <div class="sub">${esc(routineCountLabel(w))} \u00b7 ${durLabel(st)}</div></a>
             <button class="icon-btn small-x" data-rm="${s.id}" aria-label="Remove ${esc(w.name)} from ${d}">${ICON.x}</button></div>`;
         }).join('') || '<span class="muted small plan-empty">Nothing scheduled</span>'}</div>
         <button class="icon-btn plan-add" data-add-day="${i}" aria-label="Add to ${d}">+</button>
@@ -2462,20 +2466,51 @@ function renderWeek() {
   });
 }
 // Pick a routine for a weekday (or go pick exercises to make a new one).
+// Add a routine to one or more days of the weekly plan (it repeats every week).
 function planAddSheet(day) {
-  const taken = new Set(S.schedule.filter(s => s.day_of_week === day).map(s => s.workout_id));
-  const list = S.workouts.filter(w => !taken.has(w.id));
-  openSheet(`<h3>Add to ${DAYS[day]}</h3>
-    <div class="list">${list.map(w => { const st = workoutStats(w); return `<button class="item" data-w="${w.id}">
-      <div class="grow" style="text-align:left"><div class="title">${esc(w.name)} ${w.is_stock ? STOCK_BADGE : ''}</div>
-      <div class="sub">${esc(routineCountLabel(w))} \u00b7 about ${st.mins} min</div></div></button>`; }).join('')
-      || '<p class="muted">Every routine is already on this day.</p>'}</div>
-    <button class="btn secondary block" id="plan-new" style="margin-top:12px">+ Make a new routine for ${DAYS[day]}</button>`, sh => {
-    sh.querySelectorAll('[data-w]').forEach(b => b.onclick = async () => {
-      b.disabled = true;
-      S.schedule.push(await q(sb.from('schedule').insert({ day_of_week: day, workout_id: b.dataset.w, position: S.schedule.filter(s => s.day_of_week === day).length }).select().single()));
-      closeSheet(); route();
+  const days = new Set([day]);
+  let pick = null;
+  const dayChips = () => DAYS.map((d, i) => {
+    const already = pick && S.schedule.some(x => x.workout_id === pick && x.day_of_week === i);
+    return `<button type="button" class="chip ${days.has(i) || already ? 'active' : ''}" data-pd="${i}" ${already ? 'disabled title="Already planned"' : ''}>${d.slice(0, 3)}</button>`;
+  }).join('');
+  openSheet(`<h3>Add to your plan</h3>
+    <div class="small muted" style="font-weight:700;margin-bottom:6px">Routine</div>
+    <div class="list" id="pa-list">${S.workouts.map(w => { const st = workoutStats(w); return `<label class="item radio-row">
+      <input type="radio" name="pw" value="${w.id}"><span class="grow"><span class="title">${esc(w.name)} ${w.is_stock ? STOCK_BADGE : ''}</span>
+      <span class="sub" style="display:block">${esc(routineCountLabel(w))} \u00b7 ${durLabel(st)}</span></span></label>`; }).join('')
+      || '<p class="muted">No routines yet.</p>'}</div>
+    <div class="small muted" style="font-weight:700;margin:12px 0 6px">Days \u00b7 repeats every week</div>
+    <div class="chips day-chips" id="pa-days">${dayChips()}</div>
+    <div class="row" style="gap:8px;margin-top:6px">
+      <button type="button" class="chip small-chip" data-quick="weekdays">Weekdays</button>
+      <button type="button" class="chip small-chip" data-quick="all">Every day</button>
+      <button type="button" class="chip small-chip" data-quick="none">Clear</button></div>
+    <button class="btn block" id="pa-add" style="margin-top:14px" disabled>Add to plan</button>
+    <button class="btn ghost block" id="plan-new" style="margin-top:6px">+ Make a new routine for ${DAYS[day]}</button>`, sh => {
+    const box = sh.querySelector('#pa-days'), addB = sh.querySelector('#pa-add');
+    const refresh = () => {
+      box.innerHTML = dayChips();
+      const n = [...days].filter(i => !(pick && S.schedule.some(x => x.workout_id === pick && x.day_of_week === i))).length;
+      addB.disabled = !pick || !n;
+      addB.textContent = n > 1 ? `Add to ${n} days` : 'Add to plan';
+      box.querySelectorAll('[data-pd]').forEach(c => c.onclick = () => { const i = Number(c.dataset.pd); days.has(i) ? days.delete(i) : days.add(i); refresh(); });
+    };
+    sh.querySelectorAll('[name=pw]').forEach(r => r.onchange = () => { pick = r.value; refresh(); });
+    sh.querySelectorAll('[data-quick]').forEach(b => b.onclick = () => {
+      days.clear();
+      if (b.dataset.quick === 'weekdays') [0, 1, 2, 3, 4].forEach(i => days.add(i));
+      if (b.dataset.quick === 'all') [0, 1, 2, 3, 4, 5, 6].forEach(i => days.add(i));
+      refresh();
     });
+    refresh();
+    addB.onclick = async () => {
+      addB.disabled = true;
+      const rows = [...days].filter(i => !S.schedule.some(x => x.workout_id === pick && x.day_of_week === i))
+        .map(i => ({ day_of_week: i, workout_id: pick, position: S.schedule.filter(x => x.day_of_week === i).length }));
+      if (rows.length) S.schedule.push(...await q(sb.from('schedule').insert(rows).select()));
+      closeSheet(); toast(rows.length > 1 ? `Added to ${rows.length} days` : 'Added to your plan'); route();
+    };
     sh.querySelector('#plan-new').onclick = () => { closeSheet(); startPick(day); };
   });
 }
