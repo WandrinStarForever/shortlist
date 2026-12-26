@@ -609,12 +609,23 @@ function renderHome() {
 // ---------- Getting started ----------
 // A checklist on Home for new people: each step ticks itself when it's been done.
 const gsKey = () => 'gsHidden:' + ((S.session && S.session.user && S.session.user.id) || '');
+// "Start over" remembers what already existed, so the steps only tick for things done after it.
+const gsBaseKey = () => 'gsBase:' + ((S.session && S.session.user && S.session.user.id) || '');
+function gsBaseline() { try { return JSON.parse(localStorage.getItem(gsBaseKey()) || 'null'); } catch { return null; } }
+function restartGetStarted() {
+  const base = { t: Date.now(), clips: myClips().map(c => c.id), workouts: S.workouts.map(w => w.id), schedule: S.schedule.map(x => x.id) };
+  try { localStorage.setItem(gsBaseKey(), JSON.stringify(base)); localStorage.removeItem(gsKey()); } catch {}
+}
 function getStartedSteps() {
+  const b = gsBaseline();
+  const isNew = (list, id) => !b || !(b[list] || []).includes(id);
+  const after = ts => !b || new Date(ts).getTime() > b.t;
   return [
-    { id: 'try', title: 'Try a ready-made routine', sub: 'Open Routines and tap Start on a Snipset example.', done: S.logs.length > 0, go: () => (location.hash = '#workouts') },
-    { id: 'save', title: 'Save a workout video', sub: 'Share a reel or video to Snipset, or tap + and paste its link.', done: myClips().some(c => !c.is_stock), go: () => openAddSheet() },
-    { id: 'build', title: 'Build your own routine', sub: 'Choose exercises and videos, set them up, then save.', done: S.workouts.some(w => !w.is_stock), go: () => startPick(null) },
-    { id: 'plan', title: 'Plan your week', sub: 'Put routines on the days you want to train.', done: S.schedule.length > 0, go: () => (location.hash = '#week') },
+    { id: 'try', title: 'Try a ready-made routine', sub: 'Open Routines and tap Start on a Snipset example.',
+      done: S.logs.some(l => after(l.performed_at)) || (S.sessions || []).some(x => after(x.ended_at)), go: () => (location.hash = '#workouts') },
+    { id: 'save', title: 'Save a workout video', sub: 'Share a reel or video to Snipset, or tap + and paste its link.', done: myClips().some(c => !c.is_stock && isNew('clips', c.id)), go: () => openAddSheet() },
+    { id: 'build', title: 'Build your own routine', sub: 'Choose exercises and videos, set them up, then save.', done: S.workouts.some(w => !w.is_stock && isNew('workouts', w.id)), go: () => startPick(null) },
+    { id: 'plan', title: 'Plan your week', sub: 'Put routines on the days you want to train.', done: S.schedule.some(x => isNew('schedule', x.id)), go: () => (location.hash = '#week') },
   ];
 }
 function getStartedHTML() {
@@ -657,8 +668,11 @@ function renderHelp() {
     <div class="card"><h3>5. Plan and track</h3>
       <p><b>Plan</b> sets which routines repeat on which days. <b>Progress</b> shows your workouts, consistency and how each exercise is going.</p></div>
     <button class="btn secondary block" id="gs-show">Show the Get started checklist on Home</button>
+    <button class="btn ghost block" id="gs-restart">Start the checklist over, as if new</button>
+    <p class="small muted" style="text-align:center;margin-top:-6px">Nothing is deleted: steps tick again as you do them from now on.</p>
   </div>`;
   $('#gs-show').onclick = () => { try { localStorage.removeItem(gsKey()); } catch {} location.hash = '#home'; };
+  $('#gs-restart').onclick = () => { restartGetStarted(); location.hash = '#home'; };
 }
 
 function settingsSheet() {
