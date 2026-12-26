@@ -479,7 +479,7 @@ function fmtSet(l) {
   const w = l.weight != null ? `${round1(Number(l.weight))} ${l.unit}` : '';
   if (l.seconds) return (w ? w + ' \u00b7 ' : '') + fmtDur(l.seconds);
   if (w && l.reps) return `${w} \u00d7 ${l.reps}`;
-  if (l.reps) return `${l.reps} reps`;
+  if (l.reps) return `${l.reps} rep${l.reps === 1 ? '' : 's'}`;
   return w || '\u2014';
 }
 const isTimed = x => !!x.seconds && !x.reps;
@@ -1431,9 +1431,9 @@ function openAddSheet(prefill = {}) {
       <div class="row" id="add-preview" style="gap:12px"></div>
       <div class="file-row">
         <label class="btn secondary" style="flex:none">\u{1F3AC} Video file<input type="file" name="file" accept="video/*" hidden></label>
-        <span class="small muted" id="file-label">${file ? esc(file.name || 'Shared video') : 'For reels that won\u2019t play here: add a screen recording'}</span>
+        <span class="small muted" id="file-label">${file ? esc(file.name || 'Shared video') : 'Optional: a video file you own or have permission to use'}</span>
       </div>
-      <label class="field" id="attach-wrap" hidden>This recording is for
+      <label class="field" id="attach-wrap" hidden>This video file is for
         <select class="input" name="attach"></select></label>
       <label class="field">Name<input class="input" name="title" value="${esc(title)}" placeholder="Looking up the video\u2026"></label>
       <div class="fields-2">
@@ -1497,7 +1497,7 @@ function openAddSheet(prefill = {}) {
       const sync = () => {
         newOnly.forEach(el => (el.hidden = !!form.attach.value));
         if (!form.attach.value) bits.hidden = form.category.value !== 'Workout';
-        form.querySelector('[type=submit]').textContent = form.attach.value ? 'Add recording' : 'Save';
+        form.querySelector('[type=submit]').textContent = form.attach.value ? 'Attach video' : 'Save';
       };
       form.attach.onchange = sync; sync();
     };
@@ -1594,7 +1594,7 @@ function renderClip(id) {
     <div class="file-row" style="margin-top:8px" ${(clip.platform === 'facebook' && !clip.storage_path) || clipLocked ? 'hidden' : ''}>
       <label class="btn ${clip.storage_path || clip.platform === 'youtube' ? 'ghost' : 'secondary'}" style="flex:none">
         ${clip.storage_path ? 'Replace video file' : '\u{1F3AC} Use my own video file'}<input type="file" id="attach" accept="video/*" hidden></label>
-      <span class="small muted" id="attach-status">${clip.storage_path || clip.platform === 'youtube' ? '' : 'If the reel won\u2019t play here, add a screen recording of it.'}</span>
+      <span class="small muted" id="attach-status">${clip.storage_path || clip.platform === 'youtube' ? '' : 'If it won\u2019t play here, open the original, or attach a video you own or have permission to use.'}</span>
     </div>
     ${clip.category === 'Workout' || exs.length ? `
       <h2>Exercises from this video</h2>
@@ -1702,7 +1702,7 @@ async function attachFile(clip, f, statusEl) {
     Object.assign(clip, patch);
     if (old) sb.storage.from('videos').remove([old]);
     localStorage.removeItem('lastExternal');
-    toast('Recording added. Now set start and end for each exercise.');
+    toast('Video file added. Now set start and end for each exercise.');
     if (location.hash === `#clip/${clip.id}`) route(); else location.hash = `#clip/${clip.id}`;
   } catch (err) { say(err.message); toast(err.message); }
 }
@@ -1711,18 +1711,11 @@ function recordCardHTML(clip) {
   const bg = clip.thumbnail_url ? `background:linear-gradient(rgba(8,18,19,.72),rgba(8,18,19,.88)),center/cover no-repeat url('${esc(clip.thumbnail_url)}')` : '';
   return `<div class="record-card" style="${bg}">
     <div class="record-inner">
-      <div class="record-title">Bring this reel into Snipset</div>
-      <p>Facebook blocks most reels from playing in other apps. Add a screen recording once, and you can trim, loop and play it here.</p>
-      <ol>
-        <li>Tap <b>Open in Facebook</b>. On the reel, tap <b>\u22EF</b> and look for <b>Save video</b> or <b>Download</b>. If it\u2019s there, use it and skip to step 3.</li>
-        <li>Otherwise, record it: open your phone\u2019s quick settings panel and tap <b>Screen record</b>, play the reel once, then stop the recording.
-          <details><summary>Can\u2019t find Screen record?</summary>
-          Swipe down from the top of the screen, then swipe down again so all the tiles show. Still not there? Tap the <b>pencil / Edit</b> button in that panel and drag <b>Screen record</b> into your tiles. You only need to do this once.</details></li>
-        <li>Come back to Snipset and tap <b>Add recording</b>, then pick the newest video. Or share the video to Snipset from your Gallery.</li>
-      </ol>
+      <div class="record-title">This reel can\u2019t play inside Snipset</div>
+      <p>Facebook doesn\u2019t let most reels play in other apps. Watch it in Facebook, or attach a video file you own or have permission to use \u2014 then you can trim, loop and play it here.</p>
       <div class="record-actions">
         <a class="btn secondary" id="rec-open" href="${esc(clip.url)}" target="_blank" rel="noopener">Open in Facebook</a>
-        <label class="btn accent">Add recording<input type="file" id="rec-file" accept="video/*" hidden></label>
+        <label class="btn accent">Attach a video file<input type="file" id="rec-file" accept="video/*" hidden></label>
       </div>
       <div class="small" id="rec-status" style="min-height:1.2em;margin-top:8px"></div>
       <button class="btn ghost small" id="rec-try" style="color:#cfe3df">Try playing it here anyway</button>
@@ -2111,34 +2104,53 @@ function itemSheet(it) {
 // ---------- Week ----------
 function renderWeek() {
   setTitle('Plan');
+  // The plan is a weekly pattern that repeats; this week's dates are shown so it's easy to
+  // see what's coming, and days already trained are ticked.
   const t = todayIdx();
-  view.innerHTML = `<div class="stack">${DAYS.map((d, i) => {
-    const rows = S.schedule.filter(s => s.day_of_week === i).sort((a, b) => a.position - b.position);
-    return `<div class="day ${i === t ? 'today' : ''}">
-      <div class="row spread"><span class="day-name">${d}${i === t ? ' · today' : ''}</span>
-        ${S.workouts.length ? `<select class="input" data-add-day="${i}" style="width:auto;min-height:36px;padding:4px 10px;font-size:14px">
-          <option value="">+ Add</option>${S.workouts.map(w => `<option value="${w.id}">${esc(w.name)}</option>`).join('')}
-          <option value="__lib">Pick exercises\u2026</option></select>` : `<button class="btn ghost" data-lib-day="${i}">+ Pick exercises</button>`}
-      </div>
-      <div>${rows.map(s => {
-        const w = byId(S.workouts, s.workout_id);
-        return w ? `<span class="pill"><a href="#workout/${w.id}" style="color:inherit;text-decoration:none">${esc(w.name)}</a>
-          <button data-rm="${s.id}" aria-label="Remove">${ICON.x}</button></span>` : '';
-      }).join('') || '<span class="muted small">Rest day</span>'}</div>
-    </div>`;
-  }).join('')}</div>
-  <p class="muted small" style="text-align:center;margin-top:14px">Tip: in Library, tap \u201cBuild routine\u201d to pick videos and schedule them in one go.</p>`;
-  view.querySelectorAll('[data-add-day]').forEach(sel => sel.onchange = async () => {
-    if (!sel.value) return;
-    const d = Number(sel.dataset.addDay);
-    if (sel.value === '__lib') return startPick(d);
-    S.schedule.push(await q(sb.from('schedule').insert({ day_of_week: d, workout_id: sel.value, position: S.schedule.filter(s => s.day_of_week === d).length }).select().single()));
-    route();
-  });
-  view.querySelectorAll('[data-lib-day]').forEach(b => b.onclick = () => startPick(Number(b.dataset.libDay)));
+  const monday = new Date(); monday.setHours(0, 0, 0, 0); monday.setDate(monday.getDate() - t);
+  const dateOf = i => { const d = new Date(monday); d.setDate(monday.getDate() + i); return d; };
+  const range = `${dateOf(0).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} \u2013 ${dateOf(6).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
+  view.innerHTML = `<p class="muted small plan-note">This week \u00b7 ${range}. Your plan repeats every week.</p>
+    <div class="plan">${DAYS.map((d, i) => {
+      const day = dateOf(i), key = dayKey(day);
+      const rows = S.schedule.filter(s => s.day_of_week === i).sort((a, b) => a.position - b.position)
+        .map(s => ({ s, w: byId(S.workouts, s.workout_id) })).filter(r => r.w);
+      const trained = S.logs.some(l => dayKey(l.performed_at) === key);
+      return `<div class="plan-day ${i === t ? 'today' : ''} ${i < t ? 'past' : ''}">
+        <div class="plan-date"><span>${d.slice(0, 3)}</span><strong>${day.getDate()}</strong>${trained ? '<em class="done-tick" aria-label="Trained">\u2713</em>' : ''}</div>
+        <div class="plan-items">${rows.map(({ s, w }) => {
+          const st = workoutStats(w);
+          const done = S.logs.some(l => l.workout_id === w.id && dayKey(l.performed_at) === key);
+          return `<div class="plan-item ${done ? 'done' : ''}">
+            <a href="#workout/${w.id}" class="grow"><div class="title">${esc(w.name)}${done ? ' <span class="done-label">\u2713 Done</span>' : ''}</div>
+              <div class="sub">${st.count} exercise${st.count === 1 ? '' : 's'} \u00b7 about ${st.mins} min</div></a>
+            <button class="icon-btn small-x" data-rm="${s.id}" aria-label="Remove ${esc(w.name)} from ${d}">${ICON.x}</button></div>`;
+        }).join('') || '<span class="muted small plan-empty">Nothing scheduled</span>'}</div>
+        <button class="icon-btn plan-add" data-add-day="${i}" aria-label="Add to ${d}">+</button>
+      </div>`;
+    }).join('')}</div>`;
+  view.querySelectorAll('[data-add-day]').forEach(b => b.onclick = () => planAddSheet(Number(b.dataset.addDay)));
   view.querySelectorAll('[data-rm]').forEach(b => b.onclick = async () => {
     await q(sb.from('schedule').delete().eq('id', b.dataset.rm));
     S.schedule = S.schedule.filter(s => s.id !== b.dataset.rm); route();
+  });
+}
+// Pick a routine for a weekday (or go pick exercises to make a new one).
+function planAddSheet(day) {
+  const taken = new Set(S.schedule.filter(s => s.day_of_week === day).map(s => s.workout_id));
+  const list = S.workouts.filter(w => !taken.has(w.id));
+  openSheet(`<h3>Add to ${DAYS[day]}</h3>
+    <div class="list">${list.map(w => { const st = workoutStats(w); return `<button class="item" data-w="${w.id}">
+      <div class="grow" style="text-align:left"><div class="title">${esc(w.name)} ${w.is_stock ? STOCK_BADGE : ''}</div>
+      <div class="sub">${st.count} exercise${st.count === 1 ? '' : 's'} \u00b7 about ${st.mins} min</div></div></button>`; }).join('')
+      || '<p class="muted">Every routine is already on this day.</p>'}</div>
+    <button class="btn secondary block" id="plan-new" style="margin-top:12px">+ Make a new routine for ${DAYS[day]}</button>`, sh => {
+    sh.querySelectorAll('[data-w]').forEach(b => b.onclick = async () => {
+      b.disabled = true;
+      S.schedule.push(await q(sb.from('schedule').insert({ day_of_week: day, workout_id: b.dataset.w, position: S.schedule.filter(s => s.day_of_week === day).length }).select().single()));
+      closeSheet(); route();
+    });
+    sh.querySelector('#plan-new').onclick = () => { closeSheet(); startPick(day); };
   });
 }
 
@@ -2164,6 +2176,22 @@ function beep(freq = 880, ms = 140) {
   } catch {}
 }
 
+// What kind of exercise a workout step is, so the screen shows only the controls it needs:
+//  follow   - a whole follow-along video (timed by the video's length when known)
+//  timed    - a hold or interval with a timer
+//  body     - reps without weights (bodyweight, bands, straps)
+//  weighted - reps with a weight
+const NO_WEIGHT = /bodyweight|band|suspension|trx|strap|none/i;
+function stepMode(it, ex) {
+  let reps = it.reps ?? ex.reps, seconds = it.seconds ?? ex.seconds;
+  const clip = ex.clip_id && byId(S.clips, ex.clip_id);
+  const follow = !!clip && !isLoopClip(clip) && ex.end_sec == null && (!reps || reps <= 1);
+  if (follow && !seconds) seconds = exWorkSecs(ex) || null;
+  if (seconds && (!reps || reps <= 1)) reps = null; // timed, not "1 rep"
+  if (follow) reps = null;
+  const mode = follow ? 'follow' : seconds && !reps ? 'timed' : NO_WEIGHT.test(ex.equipment || '') ? 'body' : 'weighted';
+  return { reps, seconds, mode };
+}
 function buildSteps(workoutId) {
   const items = S.items.filter(i => i.workout_id === workoutId).sort((a, b) => a.position - b.position);
   const steps = [];
@@ -2171,7 +2199,7 @@ function buildSteps(workoutId) {
     const ex = byId(S.exercises, it.exercise_id); if (!ex) return;
     const sets = Math.max(1, it.sets || 1);
     for (let s = 1; s <= sets; s++) {
-      steps.push({ kind: 'work', it, ex, set: s, sets, reps: it.reps ?? ex.reps, seconds: it.seconds ?? ex.seconds });
+      steps.push({ kind: 'work', it, ex, set: s, sets, ...stepMode(it, ex), exNo: ii + 1, exTotal: items.length });
       const last = ii === items.length - 1 && s === sets;
       if (!last && it.rest_seconds > 0) steps.push({ kind: 'rest', it, ex, seconds: it.rest_seconds });
     }
@@ -2249,7 +2277,7 @@ async function renderPlay(id) {
       <div class="up-next" id="upnext"></div>
     </div>`;
   const P = S.play = { steps, i: 0, left: 0, running: false, timer: null, muted: true, clipKey: null, wake: null,
-    startTs: Date.now(), logged: {}, sessionLast: {} };
+    startTs: Date.now(), logged: {}, sessionLast: {}, addWeight: {}, stepStart: 0 };
   const resumed = loadPlayState(id);
   if (resumed && resumed.i > 0 && resumed.i < steps.length) {
     P.i = resumed.i; P.logged = resumed.logged || {}; P.startTs = resumed.startTs || P.startTs;
@@ -2266,13 +2294,24 @@ async function renderPlay(id) {
     const mine = P.logged[P.i];
     const prev = mine || P.sessionLast[st.ex.id] || lastSetFor(st.ex.id, st.set, P.startTs);
     const w = prev && prev.weight != null ? round1(toUnit(prev.weight, prev.unit)) : '';
-    const timed = !!st.seconds && !st.reps;
     const reps = mine ? mine.reps : (st.reps ?? (prev && prev.reps) ?? '');
     const lastTime = lastSetFor(st.ex.id, st.set, P.startTs);
-    els.log.innerHTML = `${stepper('weight', w, weightStep(), `Weight (${unit()})`)}
-      ${timed ? '' : stepper('reps', reps, 1, 'Reps done')}
-      <div class="logrow-note">${mine ? '\u2713 Logged' : lastTime ? `Last time: ${esc(fmtSet(lastTime))}` : 'Leave weight empty for bodyweight'}</div>`;
+    const note = mine ? '\u2713 Logged' : lastTime ? `Last time: ${esc(fmtSet(lastTime))}` : '';
+    if (st.mode === 'timed' || st.mode === 'follow') {
+      els.log.innerHTML = `<div class="logrow-note mode-note">${st.mode === 'follow'
+        ? (st.seconds ? 'Follow along with the video. The time is logged when it ends.' : 'Follow along with the video, then tap Done. The time is logged for you.')
+        : 'Timed hold. The time is logged when the timer ends.'}${note ? ` \u00b7 ${note}` : ''}</div>`;
+      return;
+    }
+    // Bodyweight-style moves hide the weight box unless someone adds one (or used one last time).
+    const showWeight = st.mode === 'weighted' || w !== '' || P.addWeight[st.ex.id];
+    els.log.innerHTML = `${showWeight ? stepper('weight', w, weightStep(), `Weight (${unit()})`) : ''}
+      ${stepper('reps', reps, 1, 'Reps done')}
+      <div class="logrow-note">${note || (showWeight ? 'Leave weight empty for bodyweight' : '')}
+        ${showWeight ? '' : `<button type="button" class="link-btn" id="add-weight">+ Add weight</button>`}</div>`;
     wireSteppers(els.log);
+    const aw = els.log.querySelector('#add-weight');
+    if (aw) aw.onclick = () => { P.addWeight[st.ex.id] = true; drawLogRow(st); };
   };
   const logCurrent = async (secondsDone) => {
     const st = steps[P.i]; if (!st || st.kind !== 'work') return;
@@ -2321,7 +2360,8 @@ async function renderPlay(id) {
       els.big.textContent = fmtClock(P.left);
       els.main.textContent = 'Skip rest';
     } else {
-      els.sub.textContent = `Set ${st.set} of ${st.sets}${st.ex.each_side ? ' · each side' : ''}`;
+      P.stepStart = Date.now();
+      els.sub.textContent = `Exercise ${st.exNo} of ${st.exTotal} \u00b7 Set ${st.set} of ${st.sets}${st.ex.each_side ? ' \u00b7 each side' : ''}`;
       els.big.className = 'big-num';
       if (st.seconds) {
         P.left = st.seconds; P.running = false;
@@ -2329,7 +2369,7 @@ async function renderPlay(id) {
         els.main.textContent = 'Start';
       } else {
         P.running = false;
-        els.big.textContent = st.reps ? `${st.reps} rep${st.reps === 1 ? '' : 's'}` : 'Go';
+        els.big.textContent = st.reps ? `${st.reps} rep${st.reps === 1 ? '' : 's'}` : st.mode === 'follow' ? 'Play' : 'Go';
         els.main.textContent = 'Done';
       }
     }
@@ -2365,7 +2405,7 @@ async function renderPlay(id) {
       P.running = !P.running;
       els.main.textContent = P.running ? 'Pause' : 'Resume';
       if (P.running) beep(880, 90);
-    } else { logCurrent(); go(1); }
+    } else { logCurrent(st.mode === 'follow' ? Math.max(1, Math.round((Date.now() - (P.stepStart || Date.now())) / 1000)) : undefined); go(1); }
   };
   $('#prev').onclick = () => go(-1);
   $('#next').onclick = () => go(1);
