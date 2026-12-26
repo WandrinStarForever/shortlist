@@ -522,11 +522,16 @@ function renderHome() {
       const r = resume;
       const rw = r && byId(S.workouts, r.wid);
       if (!rw) return '';
-      return `<section class="hero resume"><div class="hero-label">Unfinished workout</div>
-        <div class="hero-row"><div class="grow"><div class="hero-title">${esc(rw.name)}</div>
-          <div class="hero-sub">Step ${r.i + 1} of ${r.total} \u00b7 ${Object.keys(r.logged || {}).length} sets logged</div></div>
-          <a class="btn accent" href="#play/${rw.id}">${ICON.play} Resume</a></div>
-        <button class="btn ghost hero-ghost small" id="discard-resume" style="margin-top:6px;padding:0">Start over instead</button></section>`;
+      const all = buildSteps(rw.id);
+      const stp = all.slice(r.i).find(x => x.kind === 'work') || all[r.i];
+      const where = stp && stp.exNo ? `Exercise ${stp.exNo} of ${stp.exTotal}` : `Step ${r.i + 1} of ${r.total}`;
+      const nSets = Object.keys(r.logged || {}).length;
+      return `<section class="paused-card"><div class="grow">
+          <div class="paused-label">\u23F8 Workout paused</div>
+          <div class="paused-title">${esc(rw.name)}</div>
+          <div class="paused-sub">${where} \u00b7 ${nSets ? `${nSets} set${nSets === 1 ? '' : 's'} logged` : 'no sets logged yet'}</div></div>
+        <div class="paused-actions"><a class="btn accent" href="#play/${rw.id}">${ICON.play} Resume</a>
+          <button class="link-btn" id="discard-resume">Discard</button></div></section>`;
     })()}
     <section class="hero">
       <div class="hero-label">Today\u2019s plan</div>
@@ -575,7 +580,10 @@ function renderHome() {
         <div class="sub">${esc(c.category)}${n ? ` \u00b7 ${n} exercise${n === 1 ? '' : 's'}` : ' \u00b7 not in a routine yet'}</div></div></a>`;
     }).join('')}</div>` : ''}`;
   view.querySelectorAll('.hero-again').forEach(a => a.addEventListener('click', clearPlayState));
-  const dr = $('#discard-resume'); if (dr) dr.onclick = () => { clearPlayState(); renderHome(); };
+  const dr = $('#discard-resume'); if (dr) dr.onclick = async () => {
+    if (!(await confirmSheet('Discard the paused workout? Sets you already logged are kept.', 'Discard'))) return;
+    clearPlayState(); renderHome();
+  };
   $('#home-log').onclick = () => chooseExerciseSheet('Log a set', x => (location.hash = `#log/${x.id}`));
   $('#home-add').onclick = () => openAddSheet();
   $('#home-build').onclick = () => startPick(null);
@@ -2441,6 +2449,17 @@ async function renderPlay(id) {
   if (!w) { location.hash = '#workouts'; return; }
   const steps = buildSteps(id);
   if (!steps.length) { location.hash = `#workout/${id}`; return; }
+  // Starting a different routine while one is paused: ask, rather than quietly replacing it.
+  const other = loadPlayState();
+  if (other && other.wid !== id) {
+    const ow = byId(S.workouts, other.wid);
+    if (ow) {
+      const ok = await confirmSheet(`\u201c${ow.name}\u201d is paused. Start \u201c${w.name}\u201d instead? The paused workout will be closed; sets you logged in it are kept.`, `Start ${w.name}`);
+      if (location.hash !== `#play/${id}`) return;
+      if (!ok) { location.hash = `#workout/${id}`; return; }
+      clearPlayState();
+    }
+  }
   setTitle(w.name, `<button class="icon-btn" id="mute" aria-label="Sound">${ICON.mute}</button>
     <a class="icon-btn" href="#workout/${id}" id="exit-play" aria-label="Exit">${ICON.x}</a>`);
   $('#exit-play').onclick = () => clearPlayState();
