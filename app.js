@@ -862,11 +862,86 @@ function graphHTML(ex, all) {
 }
 
 // ---------- History ----------
+// ---------- Progress dashboard ----------
+// Sessions are a workout's sets on one day (or the hand-logged sets of a day).
+function sessionsOf(logs) {
+  const m = new Map();
+  for (const l of logs) {
+    const k = dayKey(l.performed_at) + '|' + (l.workout_id || '');
+    if (!m.has(k)) m.set(k, []); m.get(k).push(l);
+  }
+  return [...m.values()].map(ls => {
+    const t = ls.map(l => new Date(l.performed_at).getTime());
+    // time: from the first to the last set, plus the last set itself; never less than the time logged
+    const logged = ls.reduce((a, l) => a + (l.seconds || 0), 0);
+    const span = (Math.max(...t) - Math.min(...t)) / 1000 + (ls[ls.length - 1].seconds || 45);
+    return { logs: ls, start: Math.min(...t), wid: ls[0].workout_id, secs: Math.max(logged, Math.min(span, 3 * 3600)) };
+  }).sort((a, b) => b.start - a.start);
+}
+const fmtHours = sec => { const m = Math.round(sec / 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`; };
+let progressPeriod = 'week';
+function progressDashHTML() {
+  const now = new Date(); now.setHours(0, 0, 0, 0);
+  const from = new Date(now);
+  if (progressPeriod === 'week') from.setDate(now.getDate() - todayIdx()); else from.setDate(1);
+  const inPeriod = S.logs.filter(l => new Date(l.performed_at) >= from);
+  const sess = sessionsOf(inPeriod);
+  const time = sess.reduce((a, x) => a + x.secs, 0);
+  // consistency: the last 8 weeks, Monday to Sunday
+  const trained = new Set(S.logs.map(l => dayKey(l.performed_at)));
+  const mon = new Date(now); mon.setDate(now.getDate() - todayIdx() - 7 * 7);
+  let cells = '', weeksTrained = 0;
+  for (let wk = 0; wk < 8; wk++) {
+    let any = false;
+    for (let d = 0; d < 7; d++) {
+      const day = new Date(mon); day.setDate(mon.getDate() + wk * 7 + d);
+      const on = trained.has(dayKey(day)), future = day > now;
+      if (on) any = true;
+      cells += `<span class="cc ${on ? 'on' : ''} ${future ? 'future' : ''}" title="${day.toLocaleDateString()}"></span>`;
+    }
+    if (any) weeksTrained++;
+  }
+  // exercise progress: exercises logged on at least two days
+  const byEx = new Map();
+  for (const l of S.logs) { if (!byEx.has(l.exercise_id)) byEx.set(l.exercise_id, new Set()); byEx.get(l.exercise_id).add(dayKey(l.performed_at)); }
+  const tracked = [...byEx.entries()].filter(([, d]) => d.size >= 2).map(([id, d]) => ({ ex: byId(S.exercises, id), n: d.size })).filter(x => x.ex)
+    .sort((a, b) => b.n - a.n);
+  let pick = S.progressEx && tracked.find(x => x.ex.id === S.progressEx);
+  if (!pick) pick = tracked[0];
+  const recent = sessionsOf(S.logs).slice(0, 5);
+  return `<div class="seg period-seg" role="group" aria-label="Period">
+      <button data-period="week" class="${progressPeriod === 'week' ? 'on' : ''}">This week</button>
+      <button data-period="month" class="${progressPeriod === 'month' ? 'on' : ''}">This month</button></div>
+    <div class="stat-tiles">
+      <div class="stat-tile"><span>Workouts</span><b>${sess.length}</b></div>
+      <div class="stat-tile"><span>Sets</span><b>${inPeriod.length}</b></div>
+      <div class="stat-tile"><span>Training time</span><b>${sess.length ? fmtHours(time) : '\u2014'}</b></div>
+    </div>
+    <h2>Consistency <span class="muted">\u00b7 ${weeksTrained} of the last 8 weeks</span></h2>
+    <div class="card consistency"><div class="cc-head">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(d => `<span>${d}</span>`).join('')}</div>
+      <div class="cc-grid">${cells}</div></div>
+    <h2>Exercise progress</h2>
+    ${pick ? `${tracked.length > 1 ? `<select class="input" id="prog-ex" aria-label="Exercise">${tracked.map(x => `<option value="${x.ex.id}" ${x.ex.id === pick.ex.id ? 'selected' : ''}>${esc(x.ex.name)}</option>`).join('')}</select>` : `<div class="small muted" style="margin:-4px 2px 8px">${esc(pick.ex.name)}</div>`}
+      <div id="prog-graph">${graphHTML(pick.ex, logsFor(pick.ex.id)).split('<h2>Personal bests</h2>')[0]}</div>`
+      : '<div class="card empty"><strong>Your progress chart starts soon</strong>Log the same exercise on two different days and you\u2019ll see how it\u2019s going here.</div>'}
+    <h2>Recent workouts</h2>
+    <div class="list">${recent.map(x => {
+      const w = x.wid && byId(S.workouts, x.wid);
+      return `<a class="item" href="#log/${x.logs[0].exercise_id}/history"><div class="grow"><div class="title">${esc(w ? w.name : 'Logged by hand')}</div>
+        <div class="sub">${esc(dayLabel(dayKey(x.start)))} \u00b7 ${x.logs.length} set${x.logs.length === 1 ? '' : 's'} \u00b7 ${fmtHours(x.secs)}</div></div></a>`;
+    }).join('')}</div>`;
+}
+function wireProgressDash() {
+  view.querySelectorAll('[data-period]').forEach(b => b.onclick = () => { progressPeriod = b.dataset.period; renderHistory(); });
+  const sel = $('#prog-ex');
+  if (sel) sel.onchange = () => { S.progressEx = sel.value; renderHistory(); };
+}
+
 function renderHistory() {
   setTitle('Progress', '<button class="btn secondary" id="hist-log">+ Log a set</button>');
   $('#hist-log').onclick = () => chooseExerciseSheet('Log a set', x => (location.hash = `#log/${x.id}`));
   const days = groupByDay(S.logs);
-  view.innerHTML = days.length ? days.map(([k, ls]) => {
+  view.innerHTML = (days.length ? progressDashHTML() + '<h2>History</h2>' : '') + (days.length ? days.map(([k, ls]) => {
     const byEx = new Map();
     for (const l of ls) { if (!byEx.has(l.exercise_id)) byEx.set(l.exercise_id, []); byEx.get(l.exercise_id).push(l); }
     const sessions = [...new Set(ls.filter(l => l.workout_id).map(l => l.workout_id))].map(wid => {
@@ -883,7 +958,8 @@ function renderHistory() {
           <div class="sub">${esc(sets.slice().reverse().map(fmtSet).join(', '))}</div></div></a>`;
       }).join('')}</div>`;
   }).join('') : `<div class="card empty"><strong>No workouts logged yet</strong>
-      Sets you finish in a workout are saved here automatically. You can also log any exercise by hand.</div>`;
+      Sets you finish in a workout are saved here automatically. You can also log any exercise by hand.</div>`);
+  wireProgressDash();
   view.querySelectorAll('[data-hr]').forEach(b => b.onclick = async () => {
     const [from, to] = b.dataset.hr.split(':').map(Number);
     const label = b.textContent.replace(/: heart rate.*$/, '');
