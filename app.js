@@ -440,6 +440,7 @@ function route() {
   $('#tabbar').hidden = name === 'play';
   $('#fab').hidden = name !== 'library';
   document.body.classList.toggle('playing', name === 'play');
+  document.body.classList.remove('picking');
   window.scrollTo(0, 0);
   switch (name) {
     case 'library': return renderLibrary(arg, arg2);
@@ -451,6 +452,7 @@ function route() {
     case 'play': return renderPlay(arg);
     case 'history': return renderHistory();
     case 'log': return renderLog(arg, arg2 || 'track');
+    case 'help': return renderHelp();
     default: return renderHome();
   }
 }
@@ -520,6 +522,7 @@ function renderHome() {
   const recent = myClips().filter(c => c.category !== 'Recipes' && !c.is_stock).slice(0, 3);
   view.innerHTML = `
     <p class="muted" style="margin:0 2px 12px">${esc(date)}</p>
+    ${getStartedHTML()}
     ${(() => {
       const r = resume;
       const rw = r && byId(S.workouts, r.wid);
@@ -583,6 +586,7 @@ function renderHome() {
         <div class="sub">${esc(c.category)}${fa ? ' \u00b7 Follow-along workout' : n ? ` \u00b7 ${n} exercise${n === 1 ? '' : 's'}` : ' \u00b7 no exercises yet'}${len ? ` \u00b7 ${fmtLen(len)}` : ''}</div></div></a>`;
     }).join('')}</div>` : ''}`;
   view.querySelectorAll('.hero-again').forEach(a => a.addEventListener('click', clearPlayState));
+  wireGetStarted();
   const dr = $('#discard-resume'); if (dr) dr.onclick = async () => {
     if (!(await confirmSheet('Discard the paused workout? Sets you already logged are kept.', 'Discard'))) return;
     clearPlayState(); renderHome();
@@ -593,10 +597,66 @@ function renderHome() {
   const hb = $('#hero-build'); if (hb) hb.onclick = () => startPick(null);
 }
 
+// ---------- Getting started ----------
+// A checklist on Home for new people: each step ticks itself when it's been done.
+const gsKey = () => 'gsHidden:' + ((S.session && S.session.user && S.session.user.id) || '');
+function getStartedSteps() {
+  return [
+    { id: 'try', title: 'Try a ready-made routine', sub: 'Open Routines and tap Start on a Snipset example.', done: S.logs.length > 0, go: () => (location.hash = '#workouts') },
+    { id: 'save', title: 'Save a workout video', sub: 'Share a reel or video to Snipset, or tap + and paste its link.', done: myClips().some(c => !c.is_stock), go: () => openAddSheet() },
+    { id: 'build', title: 'Build your own routine', sub: 'Choose exercises and videos, set them up, then save.', done: S.workouts.some(w => !w.is_stock), go: () => startPick(null) },
+    { id: 'plan', title: 'Plan your week', sub: 'Put routines on the days you want to train.', done: S.schedule.length > 0, go: () => (location.hash = '#week') },
+  ];
+}
+function getStartedHTML() {
+  let hidden = false; try { hidden = localStorage.getItem(gsKey()) === '1'; } catch {}
+  const steps = getStartedSteps(), done = steps.filter(x => x.done).length;
+  if (hidden || done === steps.length) return '';
+  const next = steps.find(x => !x.done);
+  return `<section class="card get-started">
+    <div class="row spread"><div><div class="gs-label">Get started \u00b7 ${done} of ${steps.length} done</div>
+      <div class="gs-bar"><i style="width:${(done / steps.length) * 100}%"></i></div></div>
+      <button class="icon-btn" id="gs-hide" aria-label="Hide getting started">${ICON.x}</button></div>
+    <ol class="gs-list">${steps.map((x, i) => `<li class="${x.done ? 'done' : ''} ${x === next ? 'next' : ''}">
+      <button class="gs-step" data-gs="${x.id}"><span class="gs-num">${x.done ? '\u2713' : i + 1}</span>
+        <span class="grow"><b>${x.title}</b>${x === next ? `<small>${x.sub}</small>` : ''}</span>${x.done ? '' : '<span class="gs-go">\u203A</span>'}</button></li>`).join('')}</ol>
+    <a class="small" href="#help">How Snipset works</a>
+  </section>`;
+}
+function wireGetStarted() {
+  const steps = getStartedSteps();
+  view.querySelectorAll('[data-gs]').forEach(b => b.onclick = () => { const x = steps.find(s => s.id === b.dataset.gs); if (x) x.go(); });
+  const h = $('#gs-hide'); if (h) h.onclick = () => { try { localStorage.setItem(gsKey(), '1'); } catch {} renderHome(); toast('Find it again in Settings \u2192 How Snipset works'); };
+}
+function renderHelp() {
+  setTitle('How Snipset works');
+  view.innerHTML = `<div class="stack help">
+    <p class="muted">Snipset keeps the workout videos you find online, turns them into exercises and routines, and runs them with a timer while you train.</p>
+    <div class="card"><h3>1. Save videos</h3>
+      <p>On Android, share a reel or video from Instagram, TikTok, YouTube or Facebook and pick <b>Snipset</b>. Or tap <b>+</b> in the Library and paste the link.</p>
+      <p class="small muted">Some reels (often ones with licensed music) only play in their own app. You can open the original from Snipset, or attach a video file you own or have permission to use.</p></div>
+    <div class="card"><h3>2. Exercises</h3>
+      <p>Library \u2192 <b>Exercises</b> has hundreds of built-in animated exercises, grouped by muscle. Tap the \u2606 to keep favorites at the top, and use <b>Filter</b> to show only the equipment you have.</p>
+      <p>From one of your videos you can cut an exercise (a start and end point), or use the whole video as a follow-along workout.</p></div>
+    <div class="card"><h3>3. Build a routine</h3>
+      <ol><li><b>Choose</b> \u2014 tap <b>Build routine</b> and select exercises and videos.</li>
+        <li><b>Set up</b> \u2014 put them in order and set sets, reps or time, and rest.</li>
+        <li><b>Save</b> \u2014 name it, pick days if you like, then save or start right away.</li></ol>
+      <p class="small muted">Or start from a ready-made Snipset routine and tap <b>Copy to my routines</b> to change it.</p></div>
+    <div class="card"><h3>4. Work out</h3>
+      <p>Tap <b>Start</b>. Snipset plays each exercise with a timer and logs your sets as you go. If you stop part-way, Home lets you resume.</p></div>
+    <div class="card"><h3>5. Plan and track</h3>
+      <p><b>Plan</b> sets which routines repeat on which days. <b>Progress</b> shows your workouts, consistency and how each exercise is going.</p></div>
+    <button class="btn secondary block" id="gs-show">Show the Get started checklist on Home</button>
+  </div>`;
+  $('#gs-show').onclick = () => { try { localStorage.removeItem(gsKey()); } catch {} location.hash = '#home'; };
+}
+
 function settingsSheet() {
   const email = (S.session && S.session.user && S.session.user.email) || '';
   openSheet(`<h3>Settings</h3>
     <div class="stack">
+      <a class="btn secondary block" href="#help" id="open-help">How Snipset works</a>
       <div><div class="small muted" style="font-weight:700;margin-bottom:6px">Weight unit</div>
         <div class="seg"><button data-u="lb" class="${unit() === 'lb' ? 'on' : ''}">lb</button><button data-u="kg" class="${unit() === 'kg' ? 'on' : ''}">kg</button></div></div>
       <div><div class="small muted" style="font-weight:700;margin-bottom:6px">Offline videos</div>
@@ -1064,6 +1124,8 @@ const clipList = (clips, picking, style = '') => libMode() === 'compact'
 
 function renderLibrary(cat, folderId) {
   const picking = !!S.picking;
+  // While building a routine the bottom tabs are hidden, so a stray tap can't lose the selection.
+  document.body.classList.toggle('picking', picking); $('#tabbar').hidden = picking;
   setTitle(picking ? (S.pickTarget ? pickTitle() : 'Add videos') : 'Library', picking
     ? '<button class="btn ghost" id="pick-cancel">Cancel</button>'
     : '<button class="btn secondary" id="pick-start">Build routine</button>');
@@ -1126,10 +1188,10 @@ function renderLibrary(cat, folderId) {
     <div class="small muted lib-count">${list.length} video${list.length === 1 ? '' : 's'}
       ${src !== 'all' ? `<button class="chip small-chip active" id="clear-src">${src === 'snipset' ? 'Snipset examples' : 'Your household'} \u2715</button>` : ''}
       ${veq ? `<button class="chip small-chip active" id="clear-veq">${esc(veq === '__mine' ? 'My equipment' : veq)} \u2715</button>` : ''}</div>
-    ${picking ? '<p class="muted small" style="margin:6px 2px 0">Tap the videos you want in this routine. Switch categories and folders as you go.</p>' : ''}
+    ${picking ? `${builderSteps(1)}<p class="muted small" style="margin:2px 2px 0">Tap videos to select them. Your selection stays while you switch categories or go to Exercises.</p>` : ''}
     ${body}
-    ${picking ? `<div class="pick-bar"><span><b id="pick-count">${S.picking.size}</b> picked</span>
-      <button class="btn accent" id="pick-done" ${S.picking.size ? '' : 'disabled'}>${S.pickTarget ? 'Add to routine' : 'Make routine'}</button></div>` : ''}`;
+    ${picking ? `<div class="pick-bar"><span><b id="pick-count">${S.picking.size}</b> selected<small class="pick-hint">Next: review and set up</small></span>
+      <button class="btn accent" id="pick-done" ${S.picking.size ? '' : 'disabled'}>Continue \u2192</button></div>` : ''}`;
 
   $('#vid-filter').onclick = () => videoViewSheet(hasStock, () => renderLibrary(cat, folderId));
   const cs = $('#clear-src'); if (cs) cs.onclick = () => { localStorage.setItem('libSource', 'all'); renderLibrary(cat, folderId); };
@@ -1231,6 +1293,8 @@ function recentExercises(n = 6) {
 
 function renderExercises(folderId) {
   const picking = !!S.picking;
+  // While building a routine the bottom tabs are hidden, so a stray tap can't lose the selection.
+  document.body.classList.toggle('picking', picking); $('#tabbar').hidden = picking;
   setTitle(picking ? pickTitle() : 'Library', picking
     ? '<button class="btn ghost" id="pick-cancel">Cancel</button>'
     : '<button class="btn secondary" id="pick-start">Build routine</button>');
@@ -1287,14 +1351,14 @@ function renderExercises(folderId) {
     ${eq || crumb ? `<div class="chips active-filters">
       ${crumb ? `<a class="chip small-chip" href="#exercises">\u2190 All groups</a><span class="crumb">${esc(crumb)}</span>` : ''}
       ${eq ? `<button class="chip small-chip active" id="clear-eq">${esc(eqLabel)} \u2715</button>` : ''}</div>` : ''}
-    ${picking ? '<p class="muted small" style="margin:6px 2px 0">Tap exercises to add them. You can mix in videos from the Videos tab too.</p>' : ''}
+    ${picking ? `${builderSteps(1)}<p class="muted small" style="margin:2px 2px 0">Tap exercises to select them. Your selection stays while you search, filter or switch to Videos.</p>` : ''}
     ${browsing ? browseHTML() : groups.map((g, gi) => `<h2>${esc(g.f.name)} <span class="muted">\u00b7 ${g.list.length}</span></h2>
       <div class="list" data-group="${gi}">${g.list.slice(0, PAGE).map(row).join('')}</div>
       ${g.list.length > PAGE ? `<button class="btn ghost block more-ex" data-more="${gi}">Show more (${g.list.length - PAGE} more)</button>` : ''}`).join('') ||
       (favOnly && !query && !eq ? `<div class="card empty" style="margin-top:12px"><strong>No favorites yet</strong>Tap the \u2606 next to an exercise to add it here.</div>`
         : `<div class="card empty" style="margin-top:12px"><strong>No exercises found</strong>${eq ? 'Try clearing the equipment filter, or tap + New.' : 'Tap + New to add one.'}</div>`)}
-    ${picking ? `<div class="pick-bar"><span><b id="pick-count">${S.picking.size}</b> picked</span>
-      <button class="btn accent" id="pick-done" ${S.picking.size ? '' : 'disabled'}>${S.pickTarget ? 'Add to routine' : 'Make routine'}</button></div>` : ''}`;
+    ${picking ? `<div class="pick-bar"><span><b id="pick-count">${S.picking.size}</b> selected<small class="pick-hint">Next: review and set up</small></span>
+      <button class="btn accent" id="pick-done" ${S.picking.size ? '' : 'disabled'}>Continue \u2192</button></div>` : ''}`;
   $('#fab').hidden = true;
   const qInput = $('#ex-q');
   qInput.oninput = () => {
@@ -1504,20 +1568,24 @@ function buildRoutineSheet() {
         <button type="button" class="icon-btn" data-bmove="${i}:-1" ${i === 0 ? 'disabled' : ''} aria-label="Move up">${ICON.up}</button>
         <button type="button" class="icon-btn" data-bmove="${i}:1" ${i === rows.length - 1 ? 'disabled' : ''} aria-label="Move down">${ICON.down}</button>
       </div></div>`).join('');
-  openSheet(`<h3>Make a routine</h3>
+  openSheet(`${builderSteps(2)}
+    <h3>Review and set up</h3>
     <form class="stack" id="br">
-      <p class="muted small" style="margin:0">${nEx} exercise${nEx === 1 ? '' : 's'}${clips.length ? ` (${clips.length} from video${clips.length === 1 ? '' : 's'})` : ''}</p>
-      ${routineTargetHTML(S.pickTarget)}
-      ${folderFieldHTML('', 'data-show="new"')}
+      <div><div class="small muted" style="font-weight:700;margin-bottom:6px">${nEx} exercise${nEx === 1 ? '' : 's'}${clips.length ? ` (${clips.length} from video${clips.length === 1 ? '' : 's'})` : ''} \u00b7 order and sets</div>
+        <div class="list" id="br-list">${listHTML()}</div></div>
       <div class="fields-2">
         <label class="field">Sets (all)<input class="input" name="sets" type="number" inputmode="numeric" min="1" value="${DEF}"></label>
         <label class="field">Rest between sets (s)<input class="input" name="rest" type="number" inputmode="numeric" min="0" value="0"></label>
       </div>
-      <div><div class="small muted" style="font-weight:700;margin-bottom:6px">Order and sets</div>
-        <div class="list" id="br-list">${listHTML()}</div></div>
-      <div><div class="small muted" style="font-weight:700;margin-bottom:6px">Repeat on</div>
+      <div class="step-sub">3 \u00b7 Save</div>
+      ${routineTargetHTML(S.pickTarget)}
+      ${folderFieldHTML('', 'data-show="new"')}
+      <div><div class="small muted" style="font-weight:700;margin-bottom:6px">Repeat on (optional)</div>
         <div class="chips day-chips" id="br-days">${DAYS.map((d, i) => `<button type="button" class="chip ${preDays.has(i) ? 'active' : ''}" data-d="${i}">${d.slice(0, 3)}</button>`).join('')}</div></div>
-      <button class="btn big block" type="submit">Save routine</button>
+      <div class="fields-2">
+        <button class="btn big secondary block" type="submit" data-then="view">Save routine</button>
+        <button class="btn big accent block" type="submit" data-then="start">Save and start</button>
+      </div>
     </form>`, sh => {
     const f = sh.querySelector('#br');
     const list = sh.querySelector('#br-list');
@@ -1545,9 +1613,12 @@ function buildRoutineSheet() {
     sh.querySelectorAll('[data-d]').forEach(b => b.onclick = () => {
       const d = Number(b.dataset.d); days.has(d) ? days.delete(d) : days.add(d); b.classList.toggle('active');
     });
+    let then = 'view';
+    f.querySelectorAll('[data-then]').forEach(b => b.addEventListener('click', () => (then = b.dataset.then)));
     f.onsubmit = async e => {
       e.preventDefault();
-      const btn = f.querySelector('[type=submit]'); btn.disabled = true;
+      if (e.submitter && e.submitter.dataset.then) then = e.submitter.dataset.then;
+      const btn = f.querySelector(`[data-then="${then}"]`) || f.querySelector('[type=submit]'); btn.disabled = true;
       try {
         let wid = f.workout.value;
         if (wid === '__new') {
@@ -1569,7 +1640,7 @@ function buildRoutineSheet() {
         if (add.length) S.schedule.push(...await q(sb.from('schedule').insert(add).select()));
         S.picking = null; S.pickDay = null; S.pickTarget = null;
         closeSheet(); toast('Routine saved');
-        location.hash = `#workout/${wid}`;
+        location.hash = then === 'start' ? `#play/${wid}` : `#workout/${wid}`;
       } catch { btn.disabled = false; }
     };
   });
@@ -2372,6 +2443,11 @@ function planAddSheet(day) {
   });
 }
 
+// The routine builder's three steps, shown at the top of each step.
+function builderSteps(n) {
+  const names = ['Choose', 'Set up', 'Save'];
+  return `<ol class="builder-steps" aria-label="Step ${n} of 3">${names.map((x, i) => `<li class="${i + 1 === n ? 'on' : i + 1 < n ? 'done' : ''}"><b>${i + 1}</b>${x}</li>`).join('')}</ol>`;
+}
 // Pick videos and exercises from the Library for a new routine, or (with a target)
 // to add to an existing one.
 const pickTitle = () => { const w = S.pickTarget && byId(S.workouts, S.pickTarget); return w ? `Add to ${w.name}` : 'Pick exercises'; };
