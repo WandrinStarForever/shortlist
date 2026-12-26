@@ -1082,6 +1082,8 @@ function renderLibrary(cat, folderId) {
   const src = hasStock ? (localStorage.getItem('libSource') || 'all') : 'all';
   if (src === 'household') list = list.filter(c => !c.is_stock);
   if (src === 'snipset') list = list.filter(c => c.is_stock);
+  const veq = S.exEquip || '';
+  if (veq) list = list.filter(c => clipEquipMatch(c, veq));
   const vq = (S.vidQuery || '').trim().toLowerCase();
   if (vq) list = list.filter(c => [c.title, c.notes, PLATFORM_LABEL[c.platform], (byId(S.folders, c.folder_id) || {}).name].some(t => (t || '').toLowerCase().includes(vq)));
   const hrefFor = (c, f) => '#library/' + encodeURIComponent(c || 'All') + (c && c !== 'All' && f ? '/' + f : '');
@@ -1107,7 +1109,7 @@ function renderLibrary(cat, folderId) {
     ${libSwitch('videos')}
     <div class="row" style="margin-top:10px;gap:8px">
       <input class="input grow" id="vid-q" type="search" placeholder="Search saved videos" value="${esc(S.vidQuery || '')}" autocomplete="off">
-      <button class="btn secondary ${src !== 'all' ? 'on-filter' : ''}" id="vid-filter" aria-label="View and filter">\u2630 View${src !== 'all' ? ' \u00b7 1' : ''}</button>
+      <button class="btn secondary ${src !== 'all' || veq ? 'on-filter' : ''}" id="vid-filter" aria-label="Filter videos">\u2630 Filter${(src !== 'all') + !!veq ? ` \u00b7 ${(src !== 'all') + !!veq}` : ''}</button>
     </div>
     <div class="chips" id="cats" style="margin-top:8px">
       <a class="chip ${active === 'All' ? 'active' : ''}" href="${hrefFor('All')}">All</a>
@@ -1120,7 +1122,9 @@ function renderLibrary(cat, folderId) {
       ${folders.map(f => `<a class="chip small-chip ${f.id === activeFolder ? 'active' : ''}" href="${hrefFor(active, f.id)}">${esc(f.name)}</a>`).join('')}
       ${picking ? '' : '<button class="chip small-chip" id="manage-folders">Folders\u2026</button>'}
     </div>` : ''}
-    <div class="small muted lib-count">${list.length} video${list.length === 1 ? '' : 's'}${src !== 'all' ? ` \u00b7 ${src === 'snipset' ? 'Snipset examples' : 'your household'} <button class="link-btn" id="clear-src">Show all \u2715</button>` : ''}</div>
+    <div class="small muted lib-count">${list.length} video${list.length === 1 ? '' : 's'}
+      ${src !== 'all' ? `<button class="chip small-chip active" id="clear-src">${src === 'snipset' ? 'Snipset examples' : 'Your household'} \u2715</button>` : ''}
+      ${veq ? `<button class="chip small-chip active" id="clear-veq">${esc(veq === '__mine' ? 'My equipment' : veq)} \u2715</button>` : ''}</div>
     ${picking ? '<p class="muted small" style="margin:6px 2px 0">Tap the videos you want in this routine. Switch categories and folders as you go.</p>' : ''}
     ${body}
     ${picking ? `<div class="pick-bar"><span><b id="pick-count">${S.picking.size}</b> picked</span>
@@ -1128,6 +1132,7 @@ function renderLibrary(cat, folderId) {
 
   $('#vid-filter').onclick = () => videoViewSheet(hasStock, () => renderLibrary(cat, folderId));
   const cs = $('#clear-src'); if (cs) cs.onclick = () => { localStorage.setItem('libSource', 'all'); renderLibrary(cat, folderId); };
+  const cv = $('#clear-veq'); if (cv) cv.onclick = () => { S.exEquip = ''; renderLibrary(cat, folderId); };
   view.querySelectorAll('.clip-row[data-path]').forEach(async r => {
     if (await OFF.isVideoSaved(r.dataset.path)) { const b = r.querySelector('.off-badge'); if (b) b.hidden = false; }
   });
@@ -1167,24 +1172,36 @@ function renderLibrary(cat, folderId) {
   }
 }
 
+// A video's equipment comes from its exercises. Videos with no equipment set count as
+// available to everyone (most follow-along videos are bodyweight).
+function clipEquipMatch(c, eq) {
+  if (!eq) return true;
+  const kinds = [...new Set(S.exercises.filter(x => x.clip_id === c.id).map(x => x.equipment || ''))];
+  if (eq === '__mine') return kinds.every(k => ALWAYS_AVAILABLE.includes(k) || myEquip().includes(k));
+  return kinds.includes(eq);
+}
 // Videos: list or gallery, and whose videos to show.
 function videoViewSheet(hasStock, done) {
   const src = localStorage.getItem('libSource') || 'all';
-  openSheet(`<h3>View</h3>
+  openSheet(`<h3>Filter videos</h3>
+    <h2 style="margin-top:4px">Layout</h2>
     <div class="seg view-seg" role="group" aria-label="Library view">
       <button data-view="compact" class="${libMode() === 'compact' ? 'on' : ''}">\u2630 List</button>
       <button data-view="gallery" class="${libMode() === 'gallery' ? 'on' : ''}">\u25A6 Gallery</button></div>
     ${hasStock ? `<h2>Show videos from</h2><div class="list">
       ${[['all', 'Everyone (your household and Snipset)'], ['household', 'Your household'], ['snipset', 'Snipset examples']].map(([k, l]) =>
         `<label class="item radio-row"><input type="radio" name="src" value="${k}" ${src === k ? 'checked' : ''}><span class="title">${l}</span></label>`).join('')}</div>` : ''}
-    <button class="btn block" id="vv-done" style="margin-top:14px">Done</button>`, sh => {
+    ${equipSectionHTML()}
+    <p class="small muted">A video\u2019s equipment comes from the exercises in it. Set it on the exercise if it\u2019s missing.</p>
+    <button class="btn block" id="vv-done" style="margin-top:10px">Show videos</button>`, sh => {
+    const apply = wireEquipSection(sh);
     sh.querySelectorAll('[data-view]').forEach(b => b.onclick = () => {
       localStorage.setItem('libView', b.dataset.view);
       sh.querySelectorAll('[data-view]').forEach(x => x.classList.toggle('on', x === b));
     });
-    sh.querySelector('#vv-done').onclick = () => {
+    sh.querySelector('#vv-done').onclick = async () => {
       const r = sh.querySelector('[name=src]:checked'); if (r) localStorage.setItem('libSource', r.value);
-      closeSheet(); done();
+      await apply(); closeSheet(); done();
     };
   });
 }
@@ -1326,33 +1343,41 @@ function renderExercises(folderId) {
   if (picking) $('#pick-done').onclick = () => buildRoutineSheet();
 }
 
-// Exercise filter: any equipment, only what I have, or one kind; plus editing "my equipment".
-function exerciseFilterSheet(done) {
-  const mine = new Set(myEquip());
-  const cur = S.exEquip || '';
+// Equipment filter shared by Exercises and Videos: any equipment, only what I have, or one kind;
+// plus editing "my equipment" (saved to the account).
+function equipSectionHTML() {
+  const mine = new Set(myEquip()), cur = S.exEquip || '';
   const opt = (v, label) => `<label class="item radio-row"><input type="radio" name="eqf" value="${esc(v)}" ${cur === v ? 'checked' : ''}><span class="title">${label}</span></label>`;
-  openSheet(`<h3>Filter exercises</h3>
+  return `<h2 style="margin-top:4px">Equipment</h2>
     <div class="list">${opt('', 'Any equipment')}${opt('__mine', 'Only my equipment' + (mine.size ? '' : ' (pick it below)'))}
       ${EQUIPMENT.map(e => opt(e, esc(e))).join('')}</div>
     <h2>My equipment</h2>
-    <p class="small muted" style="margin-top:-4px">Bodyweight exercises always count. Saved to your account.</p>
-    <div class="chips" id="my-eq">${EQUIPMENT.filter(e => e !== 'Bodyweight').map(e => `<button type="button" class="chip ${mine.has(e) ? 'active' : ''}" data-myeq="${esc(e)}">${mine.has(e) ? '\u2713 ' : ''}${esc(e)}</button>`).join('')}</div>
+    <p class="small muted" style="margin-top:-4px">Bodyweight always counts. Saved to your account.</p>
+    <div class="chips wrap-chips" id="my-eq">${EQUIPMENT.filter(e => e !== 'Bodyweight').map(e => `<button type="button" class="chip ${mine.has(e) ? 'active' : ''}" data-myeq="${esc(e)}">${mine.has(e) ? '\u2713 ' : ''}${esc(e)}</button>`).join('')}</div>`;
+}
+function wireEquipSection(sh) {
+  const mine = new Set(myEquip());
+  sh.querySelectorAll('[data-myeq]').forEach(b => b.onclick = () => {
+    const e = b.dataset.myeq; mine.has(e) ? mine.delete(e) : mine.add(e);
+    b.classList.toggle('active', mine.has(e)); b.textContent = (mine.has(e) ? '\u2713 ' : '') + e;
+  });
+  // returns a function that applies the choices
+  return async () => {
+    const pick = sh.querySelector('[name=eqf]:checked');
+    S.exEquip = pick ? pick.value : '';
+    const list = [...mine];
+    if (list.join('|') !== myEquip().join('|') && !S.offline) {
+      const r = await sb.auth.updateUser({ data: { equipment: list } });
+      if (!r.error && r.data && r.data.user && S.session) S.session.user = r.data.user;
+      else if (r.error) toast('Could not save your equipment');
+    }
+  };
+}
+function exerciseFilterSheet(done) {
+  openSheet(`<h3>Filter exercises</h3>${equipSectionHTML()}
     <button class="btn block" id="eqf-done" style="margin-top:14px">Show exercises</button>`, sh => {
-    sh.querySelectorAll('[data-myeq]').forEach(b => b.onclick = () => {
-      const e = b.dataset.myeq; mine.has(e) ? mine.delete(e) : mine.add(e);
-      b.classList.toggle('active', mine.has(e)); b.textContent = (mine.has(e) ? '\u2713 ' : '') + e;
-    });
-    sh.querySelector('#eqf-done').onclick = async () => {
-      const pick = sh.querySelector('[name=eqf]:checked');
-      S.exEquip = pick ? pick.value : '';
-      const list = [...mine];
-      if (list.join('|') !== myEquip().join('|') && !S.offline) {
-        const r = await sb.auth.updateUser({ data: { equipment: list } });
-        if (!r.error && r.data && r.data.user && S.session) S.session.user = r.data.user;
-        else if (r.error) toast('Could not save your equipment');
-      }
-      closeSheet(); done();
-    };
+    const apply = wireEquipSection(sh);
+    sh.querySelector('#eqf-done').onclick = async () => { await apply(); closeSheet(); done(); };
   });
 }
 
