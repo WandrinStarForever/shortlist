@@ -482,3 +482,5 @@ details.r-folder .item { box-shadow: none; background: var(--bg, #f6f4ef); }
 .cc.on { background: var(--brand); }
 .cc.future { background: transparent; border: 1px dashed #d5dcda; }
 #prog-ex { margin-bottom: 8px; }
+
+.more-details > summary { cursor: pointer; font-weight: 700; color: var(--brand); padding: 6px 0; }

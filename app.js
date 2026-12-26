@@ -217,6 +217,11 @@ function exWorkSecs(ex) {
   if (len) return Math.max(0, len - (ex.start_sec || 0));
   return 0;
 }
+// A whole video used as one time-based exercise: a follow-along workout, not a single move.
+function isFollowAlong(ex) {
+  const clip = ex && ex.clip_id && byId(S.clips, ex.clip_id);
+  return !!clip && !isLoopClip(clip) && ex.end_sec == null && !ex.start_sec && (!ex.reps || ex.reps <= 1);
+}
 // Time of a video's exercises (each side counted twice).
 function clipTime(c) {
   let t = 0;
@@ -538,7 +543,7 @@ function renderHome() {
         }
         if (inProgress) return '';
         return `<div class="hero-row"><div class="grow"><div class="hero-title">${esc(w.name)}</div>
-          <div class="hero-sub">${st.count} exercise${st.count === 1 ? '' : 's'} \u00b7 about ${st.mins} min</div></div>
+          <div class="hero-sub">${esc(routineCountLabel(w))} \u00b7 about ${st.mins} min</div></div>
           ${st.count ? `<a class="btn accent" href="#play/${w.id}">${ICON.play} Start</a>` : `<a class="btn secondary" href="#workout/${w.id}">Add exercises</a>`}</div>`;
       }).join('') || '<div class="hero-sub">Finish your unfinished workout above.</div>' : `<div class="hero-title">Nothing planned today</div>
         <div class="hero-sub">Pick a routine to do now, or plan your week.</div>
@@ -989,13 +994,19 @@ function madeBy(w) {
   const m = S.members.find(x => x.user_id === w.created_by);
   return m && m.display_name ? `by ${m.display_name}` : '';
 }
+function routineCountLabel(w) {
+  const exs = S.items.filter(i => i.workout_id === w.id).map(i => byId(S.exercises, i.exercise_id)).filter(Boolean);
+  const fa = exs.filter(isFollowAlong).length, other = exs.length - fa;
+  if (fa && !other) return fa === 1 ? 'Follow-along video' : `${fa} follow-along videos`;
+  return `${other} exercise${other === 1 ? '' : 's'}${fa ? ` + ${fa} follow-along` : ''}`;
+}
 function workoutCard(w, withStart) {
   const st = workoutStats(w);
   const by = madeBy(w);
   return `<div class="item">
     <a class="grow" href="#workout/${w.id}" style="color:inherit;text-decoration:none">
       <div class="title">${esc(w.name)} ${w.is_stock ? STOCK_BADGE : ''}</div>
-      <div class="sub">${st.count} exercise${st.count === 1 ? '' : 's'} · about ${st.mins} min${by ? ` · ${by}` : ''}</div>
+      <div class="sub">${esc(routineCountLabel(w))} · about ${st.mins} min${by ? ` · ${by}` : ''}</div>
     </a>
     ${withStart && st.count ? `<a class="btn accent" href="#play/${w.id}">${ICON.play} Start</a>` : ''}
   </div>`;
@@ -1025,7 +1036,9 @@ function clipRow(c, picking = false) {
   const t = thumbFor(c);
   const src = c.storage_path ? 'Your file' : (PLATFORM_LABEL[c.platform] || 'Link');
   const len = clipTime(c);
-  const bits = [folder ? folder.name : c.category, c.category === 'Workout' ? (n ? `${n} exercise${n === 1 ? '' : 's'}` : 'no exercises yet') : null, len ? fmtLen(len) : null, src].filter(Boolean);
+  const exsOf = S.exercises.filter(e => e.clip_id === c.id);
+  const follow = exsOf.length === 1 && isFollowAlong(exsOf[0]);
+  const bits = [folder ? folder.name : c.category, c.category === 'Workout' ? (follow ? 'Follow-along workout' : n ? `${n} exercise${n === 1 ? '' : 's'}` : 'no exercises yet') : null, len ? fmtLen(len) : null, src].filter(Boolean);
   const picked = picking && S.picking.has('c:' + c.id);
   return `<a class="item clip-row ${picked ? 'picked' : ''}" href="${picking ? '#' : `#clip/${c.id}`}" ${picking ? `data-pick="c:${c.id}"` : ''} ${c.storage_path ? `data-path="${esc(c.storage_path)}"` : ''}>
     ${picking ? `<span class="tick-box">${picked ? '\u2713' : ''}</span>` : ''}
@@ -1059,11 +1072,14 @@ function renderLibrary(cat, folderId) {
   const src = hasStock ? (localStorage.getItem('libSource') || 'all') : 'all';
   if (src === 'household') list = list.filter(c => !c.is_stock);
   if (src === 'snipset') list = list.filter(c => c.is_stock);
+  const vq = (S.vidQuery || '').trim().toLowerCase();
+  if (vq) list = list.filter(c => [c.title, c.notes, PLATFORM_LABEL[c.platform], (byId(S.folders, c.folder_id) || {}).name].some(t => (t || '').toLowerCase().includes(vq)));
   const hrefFor = (c, f) => '#library/' + encodeURIComponent(c || 'All') + (c && c !== 'All' && f ? '/' + f : '');
 
   let body;
   if (!list.length) {
-    body = favView ? `<div class="card empty" style="margin-top:12px"><strong>No favorite videos yet</strong>Tap the \u2606 on a video to add it here.</div>`
+    body = vq ? `<div class="card empty" style="margin-top:12px"><strong>No videos match \u201c${esc(S.vidQuery.trim())}\u201d</strong>Try another word, or switch to All.</div>`
+      : favView ? `<div class="card empty" style="margin-top:12px"><strong>No favorite videos yet</strong>Tap the \u2606 on a video to add it here.</div>`
       : `<div class="card empty" style="margin-top:12px"><strong>No videos here yet</strong>
       ${activeFolder ? 'Move videos into this folder from a video\u2019s edit button, or save a new one.' : 'Share a video to Snipset from Facebook or YouTube, or tap + to paste a link.'}</div>`;
   } else if (active !== 'All' && !activeFolder && folders.length) {
@@ -1079,6 +1095,7 @@ function renderLibrary(cat, folderId) {
 
   view.innerHTML = `
     ${libSwitch('videos')}
+    <input class="input" id="vid-q" type="search" placeholder="Search saved videos" value="${esc(S.vidQuery || '')}" style="margin-top:10px" autocomplete="off">
     <div class="row spread" style="margin-top:10px;gap:8px">
       <span class="small muted">${list.length} video${list.length === 1 ? '' : 's'}</span>
       <div class="seg view-seg" role="group" aria-label="Library view">
@@ -1108,6 +1125,12 @@ function renderLibrary(cat, folderId) {
   view.querySelectorAll('.clip-row[data-path]').forEach(async r => {
     if (await OFF.isVideoSaved(r.dataset.path)) { const b = r.querySelector('.off-badge'); if (b) b.hidden = false; }
   });
+  const vqi = $('#vid-q');
+  vqi.oninput = () => {
+    S.vidQuery = vqi.value; const pos = vqi.selectionStart;
+    renderLibrary(cat, folderId);
+    const again = $('#vid-q'); again.focus(); try { again.setSelectionRange(pos, pos); } catch {}
+  };
   if (!picking) view.onclick = async e => {
     const star = e.target.closest && e.target.closest('[data-favclip]');
     if (!star) return;
@@ -1511,19 +1534,23 @@ function openAddSheet(prefill = {}) {
       </div>
       <label class="field" id="attach-wrap" hidden>This video file is for
         <select class="input" name="attach"></select></label>
-      <label class="field">Name<input class="input" name="title" value="${esc(title)}" placeholder="Looking up the video\u2026"></label>
+      <label class="field">Name<input class="input" name="title" value="${esc(title)}" placeholder="Name it, or leave it for the video\u2019s own title"></label>
       <div class="fields-2">
         <label class="field">Category<select class="input" name="category">${catOptions(cat0)}</select></label>
         <label class="field">Folder<select class="input" name="folder">${folderOptions(cat0, prefill.folder_id || null)}</select></label>
       </div>
-      <div id="workout-bits" class="stack">
-        <div class="fields-2">
-          <label class="field">Reps<input class="input" name="reps" type="number" inputmode="numeric" min="0" placeholder="e.g. 12"></label>
-          ${timeFieldHTML('or time (min : sec)', null)}
+      <details id="workout-bits" class="more-details">
+        <summary>Exercise details (optional)</summary>
+        <div class="stack" style="margin-top:10px">
+          <div class="fields-2">
+            <label class="field">Reps<input class="input" name="reps" type="number" inputmode="numeric" min="0" placeholder="e.g. 12"></label>
+            ${timeFieldHTML('or time (min : sec)', null)}
+          </div>
+          <label class="toggle"><input type="checkbox" name="each_side"> Each side</label>
         </div>
-        <label class="toggle"><input type="checkbox" name="each_side"> Each side</label>
-      </div>
-      <button class="btn big block" type="submit">Save</button>
+      </details>
+      <button class="btn big block" type="submit">Save video</button>
+      <p class="small muted" style="text-align:center;margin:-4px 0 0">You can cut exercises from it or add it to a routine after saving.</p>
     </form>`, sh => {
     const form = sh.querySelector('#add-form');
     const preview = sh.querySelector('#add-preview');
@@ -1534,7 +1561,8 @@ function openAddSheet(prefill = {}) {
       const thumb = (info && info.image) || (p && p.thumbnail);
       preview.innerHTML = !p ? '' : `
         ${thumb ? `<img src="${esc(thumb)}" alt="" style="width:54px;height:72px;object-fit:cover;border-radius:10px">` : ''}
-        <div class="small muted">${state === 'loading' ? 'Looking up the video\u2026' : `From ${esc(p.platform)}${p.platform === 'other' ? ' (opens the original link)' : ''}`}</div>`;
+        <div class="small muted">${state === 'loading' ? 'Looking up the video\u2026' : `From ${esc(PLATFORM_LABEL[p.platform] || p.platform)}${p.platform === 'other' ? ' (opens the original link)' : ''}`}</div>`;
+      if (!titleEdited) form.title.placeholder = state === 'loading' ? 'Looking up the video\u2026' : 'Name it, or leave it for the video\u2019s own title';
     };
     const update = async () => {
       bits.hidden = form.category.value !== 'Workout' || !!prefill.attachExercise;
@@ -1573,7 +1601,7 @@ function openAddSheet(prefill = {}) {
       const sync = () => {
         newOnly.forEach(el => (el.hidden = !!form.attach.value));
         if (!form.attach.value) bits.hidden = form.category.value !== 'Workout';
-        form.querySelector('[type=submit]').textContent = form.attach.value ? 'Attach video' : 'Save';
+        form.querySelector('[type=submit]').textContent = form.attach.value ? 'Attach video' : 'Save video';
       };
       form.attach.onchange = sync; sync();
     };
@@ -1607,7 +1635,7 @@ function openAddSheet(prefill = {}) {
         let up = null;
         if (file) {
           try { up = await uploadVideoFile(file, msg => (btn.textContent = msg)); }
-          catch (err) { toast(err.message); btn.disabled = false; btn.textContent = 'Save'; return; }
+          catch (err) { toast(err.message); btn.disabled = false; btn.textContent = 'Save video'; return; }
           up.duration = await fileDuration(file);
         }
         const clip = await q(sb.from('clips').insert({
@@ -1643,7 +1671,7 @@ function openAddSheet(prefill = {}) {
         closeSheet();
         toast('Saved');
         location.hash = `#clip/${clip.id}`;
-      } catch { btn.disabled = false; btn.textContent = 'Save'; }
+      } catch { btn.disabled = false; btn.textContent = 'Save video'; }
     };
   });
 }
@@ -2039,7 +2067,7 @@ function renderWorkout(id) {
           <div class="mini">${t ? `<img src="${esc(t)}" alt="">` : ''}</div>
           <button class="grow" data-item="${it.id}" style="all:unset;cursor:pointer;flex:1;min-width:0">
             <div class="title">${esc(ex.name)}</div>
-            <div class="sub">${esc(exDose({ ...it, ...(it.reps == null && !it.seconds ? { reps: ex.reps, seconds: ex.seconds } : {}), each_side: ex.each_side }) || (exWorkSecs(ex) ? `${fmtLen(exWorkSecs(ex))} video` : 'Set reps or time'))} · rest ${it.rest_seconds}s</div>
+            <div class="sub">${esc(exDose({ ...it, ...(it.reps == null && !it.seconds ? { reps: ex.reps, seconds: ex.seconds } : {}), each_side: ex.each_side }) || (exWorkSecs(ex) ? `${fmtLen(exWorkSecs(ex))} video` : 'Set reps or time'))}${isFollowAlong(ex) ? ' · follow-along' : ''} · rest ${it.rest_seconds}s</div>
           </button>
           <div class="reorder" ${editable ? '' : 'hidden'}>
             <button class="icon-btn" data-move="${it.id}:-1" ${idx === 0 ? 'disabled' : ''} aria-label="Move up">${ICON.up}</button>
@@ -2199,7 +2227,7 @@ function renderWeek() {
           const done = S.logs.some(l => l.workout_id === w.id && dayKey(l.performed_at) === key);
           return `<div class="plan-item ${done ? 'done' : ''}">
             <a href="#workout/${w.id}" class="grow"><div class="title">${esc(w.name)}${done ? ' <span class="done-label">\u2713 Done</span>' : ''}</div>
-              <div class="sub">${st.count} exercise${st.count === 1 ? '' : 's'} \u00b7 about ${st.mins} min</div></a>
+              <div class="sub">${esc(routineCountLabel(w))} \u00b7 about ${st.mins} min</div></a>
             <button class="icon-btn small-x" data-rm="${s.id}" aria-label="Remove ${esc(w.name)} from ${d}">${ICON.x}</button></div>`;
         }).join('') || '<span class="muted small plan-empty">Nothing scheduled</span>'}</div>
         <button class="icon-btn plan-add" data-add-day="${i}" aria-label="Add to ${d}">+</button>
@@ -2218,7 +2246,7 @@ function planAddSheet(day) {
   openSheet(`<h3>Add to ${DAYS[day]}</h3>
     <div class="list">${list.map(w => { const st = workoutStats(w); return `<button class="item" data-w="${w.id}">
       <div class="grow" style="text-align:left"><div class="title">${esc(w.name)} ${w.is_stock ? STOCK_BADGE : ''}</div>
-      <div class="sub">${st.count} exercise${st.count === 1 ? '' : 's'} \u00b7 about ${st.mins} min</div></div></button>`; }).join('')
+      <div class="sub">${esc(routineCountLabel(w))} \u00b7 about ${st.mins} min</div></div></button>`; }).join('')
       || '<p class="muted">Every routine is already on this day.</p>'}</div>
     <button class="btn secondary block" id="plan-new" style="margin-top:12px">+ Make a new routine for ${DAYS[day]}</button>`, sh => {
     sh.querySelectorAll('[data-w]').forEach(b => b.onclick = async () => {
