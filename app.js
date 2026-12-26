@@ -1168,6 +1168,21 @@ function libSwitch(active) {
     <a href="#exercises" class="${active === 'exercises' ? 'on' : ''}">Exercises</a></div>`;
 }
 
+// Equipment the person has (saved on their account), and the Exercises filter.
+const myEquip = () => { const m = S.session && S.session.user && S.session.user.user_metadata; return Array.isArray(m && m.equipment) ? m.equipment : []; };
+const ALWAYS_AVAILABLE = ['Bodyweight', ''];
+const hasEquipFor = x => ALWAYS_AVAILABLE.includes(x.equipment || '') || myEquip().includes(x.equipment);
+function equipMatch(x, eq) {
+  if (!eq) return true;
+  if (eq === '__mine') return hasEquipFor(x);
+  return x.equipment === eq;
+}
+function recentExercises(n = 6) {
+  const seen = new Set(), out = [];
+  for (const l of S.logs) { if (seen.has(l.exercise_id)) continue; seen.add(l.exercise_id); const x = byId(S.exercises, l.exercise_id); if (x) out.push(x); if (out.length >= n) break; }
+  return out;
+}
+
 function renderExercises(folderId) {
   const picking = !!S.picking;
   setTitle(picking ? pickTitle() : 'Library', picking
@@ -1175,14 +1190,18 @@ function renderExercises(folderId) {
     : '<button class="btn secondary" id="pick-start">Build routine</button>');
   const folders = foldersOf('Workout');
   const favOnly = folderId === 'fav';
+  const looseOnly = folderId === 'other';
   const active = folderId && folders.some(f => f.id === folderId) ? folderId : null;
   const query = (S.exQuery || '').toLowerCase();
   const eq = S.exEquip || '';
+  const inFolder = x => folders.some(f => f.id === exFolderId(x));
   const matches = S.exercises.filter(x => (!query || x.name.toLowerCase().includes(query)) && (!active || exFolderId(x) === active)
-    && (!eq || x.equipment === eq) && (!favOnly || isFav(x.id)));
-  const usedEquip = EQUIPMENT.filter(e => S.exercises.some(x => x.equipment === e));
+    && equipMatch(x, eq) && (!favOnly || isFav(x.id)) && (!looseOnly || !inFolder(x)));
+  // With nothing chosen yet, the page is a menu: favorites, recently used, and muscle groups.
+  const allList = folderId === 'all';
+  const browsing = !active && !favOnly && !looseOnly && !allList && !query;
   const groups = [...folders.map(f => ({ f, list: matches.filter(x => exFolderId(x) === f.id) })),
-    { f: { name: 'Not in a folder', id: null }, list: matches.filter(x => !exFolderId(x) || !folders.some(f => f.id === exFolderId(x))) }]
+    { f: { name: looseOnly ? 'Other exercises' : 'Not in a folder', id: null }, list: matches.filter(x => !inFolder(x)) }]
     .filter(g => g.list.length);
   const row = x => {
     const clip = x.clip_id && byId(S.clips, x.clip_id); const t = clip && thumbFor(clip);
@@ -1195,29 +1214,39 @@ function renderExercises(folderId) {
       ${picking ? '' : `<span class="fav-btn ${isFav(x.id) ? 'on' : ''}" role="button" tabindex="0" data-fav="${x.id}" aria-pressed="${isFav(x.id)}" aria-label="Favorite ${esc(x.name)}">${STAR(isFav(x.id))}</span>`}
     </button>`;
   };
+  const eqLabel = eq === '__mine' ? 'My equipment' : eq;
+  const crumb = active ? (byId(S.folders, active) || {}).name : favOnly ? '\u2605 Favorites' : looseOnly ? 'Other exercises' : allList ? 'All exercises' : '';
+  const browseHTML = () => {
+    const favs = matches.filter(x => isFav(x.id)).slice(0, 6);
+    const recent = recentExercises(6).filter(x => equipMatch(x, eq));
+    const tiles = [...folders.map(f => ({ id: f.id, name: f.name, n: matches.filter(x => exFolderId(x) === f.id).length })),
+      { id: 'other', name: 'Other', n: matches.filter(x => !inFolder(x)).length }].filter(t => t.n);
+    return `${favs.length ? `<div class="row spread"><h2>\u2605 Favorites</h2><a class="small" href="#exercises/fav">See all</a></div>
+        <div class="list">${favs.map(row).join('')}</div>` : ''}
+      ${recent.length ? `<h2>Recently used</h2><div class="list">${recent.map(row).join('')}</div>` : ''}
+      <h2>Browse by muscle group</h2>
+      <div class="group-grid">${tiles.map(t => `<a class="group-tile" href="#exercises/${t.id}"><b>${esc(t.name)}</b><span>${t.n} exercise${t.n === 1 ? '' : 's'}</span></a>`).join('')
+        || '<p class="muted">No exercises match this filter.</p>'}</div>
+      <a class="btn secondary block" href="#exercises/all" style="margin-top:10px">See all ${matches.length} exercises</a>
+      ${picking ? '' : '<button class="btn ghost block" id="manage-folders" style="margin-top:10px">Edit muscle groups\u2026</button>'}`;
+  };
   // Phones struggle with hundreds of rows and pictures at once, so each group shows
   // a page of exercises with "Show more" (a bigger page inside one folder or a search).
-  const PAGE = active || favOnly || query || eq ? 40 : 12;
+  const PAGE = 40;
   view.innerHTML = `
     ${libSwitch('exercises')}
-    <div class="chips folder-chips" style="margin-top:10px">
-      <a class="chip small-chip ${!active && !favOnly ? 'active' : ''}" href="#exercises">All</a>
-      <a class="chip small-chip ${favOnly ? 'active' : ''}" href="#exercises/fav">\u2605 Favorites</a>
-      ${folders.map(f => `<a class="chip small-chip ${f.id === active ? 'active' : ''}" href="#exercises/${f.id}">${esc(f.name)}</a>`).join('')}
-      ${picking ? '' : '<button class="chip small-chip" id="manage-folders">Folders\u2026</button>'}
-    </div>
-    <div class="chips equip-chips">
-      <button class="chip small-chip ${!eq ? 'active' : ''}" data-eq="">Any equipment</button>
-      ${usedEquip.map(e => `<button class="chip small-chip ${eq === e ? 'active' : ''}" data-eq="${esc(e)}">${esc(e)}</button>`).join('')}
-    </div>
-    <div class="row" style="margin:6px 0 4px"><input class="input grow" id="ex-q" placeholder="Search exercises" value="${esc(S.exQuery || '')}">
-      ${picking ? '' : '<button class="btn" id="new-ex">+ New</button>'}</div>
+    <div class="row" style="margin:10px 0 4px;gap:8px"><input class="input grow" id="ex-q" type="search" placeholder="Search exercises" value="${esc(S.exQuery || '')}" autocomplete="off">
+      <button class="btn secondary ${eq ? 'on-filter' : ''}" id="ex-filter" aria-label="Filters">\u2630 Filter${eq ? ' \u00b7 1' : ''}</button>
+      ${picking ? '' : '<button class="btn" id="new-ex" aria-label="New exercise">+ New</button>'}</div>
+    ${eq || crumb ? `<div class="chips active-filters">
+      ${crumb ? `<a class="chip small-chip" href="#exercises">\u2190 All groups</a><span class="crumb">${esc(crumb)}</span>` : ''}
+      ${eq ? `<button class="chip small-chip active" id="clear-eq">${esc(eqLabel)} \u2715</button>` : ''}</div>` : ''}
     ${picking ? '<p class="muted small" style="margin:6px 2px 0">Tap exercises to add them. You can mix in videos from the Videos tab too.</p>' : ''}
-    ${groups.map((g, gi) => `<h2>${esc(g.f.name)} <span class="muted">\u00b7 ${g.list.length}</span></h2>
+    ${browsing ? browseHTML() : groups.map((g, gi) => `<h2>${esc(g.f.name)} <span class="muted">\u00b7 ${g.list.length}</span></h2>
       <div class="list" data-group="${gi}">${g.list.slice(0, PAGE).map(row).join('')}</div>
       ${g.list.length > PAGE ? `<button class="btn ghost block more-ex" data-more="${gi}">Show more (${g.list.length - PAGE} more)</button>` : ''}`).join('') ||
       (favOnly && !query && !eq ? `<div class="card empty" style="margin-top:12px"><strong>No favorites yet</strong>Tap the \u2606 next to an exercise to add it here.</div>`
-        : `<div class="card empty" style="margin-top:12px"><strong>No exercises found</strong>Tap + New to add one.</div>`)}
+        : `<div class="card empty" style="margin-top:12px"><strong>No exercises found</strong>${eq ? 'Try clearing the equipment filter, or tap + New.' : 'Tap + New to add one.'}</div>`)}
     ${picking ? `<div class="pick-bar"><span><b id="pick-count">${S.picking.size}</b> picked</span>
       <button class="btn accent" id="pick-done" ${S.picking.size ? '' : 'disabled'}>${S.pickTarget ? 'Add to routine' : 'Make routine'}</button></div>` : ''}`;
   $('#fab').hidden = true;
@@ -1227,7 +1256,8 @@ function renderExercises(folderId) {
     clearTimeout(renderExercises._t);
     renderExercises._t = setTimeout(() => { const pos = qInput.selectionStart; renderExercises(folderId); const n = $('#ex-q'); n.focus(); n.setSelectionRange(pos, pos); }, 200);
   };
-  view.querySelectorAll('[data-eq]').forEach(b => b.onclick = () => { S.exEquip = b.dataset.eq; renderExercises(folderId); });
+  $('#ex-filter').onclick = () => exerciseFilterSheet(() => renderExercises(folderId));
+  const ce = $('#clear-eq'); if (ce) ce.onclick = () => { S.exEquip = ''; renderExercises(folderId); };
   const mf = $('#manage-folders'); if (mf) mf.onclick = () => manageFoldersSheet('Workout');
   const ps = $('#pick-start'); if (ps) ps.onclick = () => { S.picking = new Set(); route(); };
   const pc = $('#pick-cancel'); if (pc) pc.onclick = () => {
@@ -1266,6 +1296,36 @@ function renderExercises(folderId) {
     exerciseSheet(null, byId(S.exercises, b.dataset.ex));
   };
   if (picking) $('#pick-done').onclick = () => buildRoutineSheet();
+}
+
+// Exercise filter: any equipment, only what I have, or one kind; plus editing "my equipment".
+function exerciseFilterSheet(done) {
+  const mine = new Set(myEquip());
+  const cur = S.exEquip || '';
+  const opt = (v, label) => `<label class="item radio-row"><input type="radio" name="eqf" value="${esc(v)}" ${cur === v ? 'checked' : ''}><span class="title">${label}</span></label>`;
+  openSheet(`<h3>Filter exercises</h3>
+    <div class="list">${opt('', 'Any equipment')}${opt('__mine', 'Only my equipment' + (mine.size ? '' : ' (pick it below)'))}
+      ${EQUIPMENT.map(e => opt(e, esc(e))).join('')}</div>
+    <h2>My equipment</h2>
+    <p class="small muted" style="margin-top:-4px">Bodyweight exercises always count. Saved to your account.</p>
+    <div class="chips" id="my-eq">${EQUIPMENT.filter(e => e !== 'Bodyweight').map(e => `<button type="button" class="chip ${mine.has(e) ? 'active' : ''}" data-myeq="${esc(e)}">${mine.has(e) ? '\u2713 ' : ''}${esc(e)}</button>`).join('')}</div>
+    <button class="btn block" id="eqf-done" style="margin-top:14px">Show exercises</button>`, sh => {
+    sh.querySelectorAll('[data-myeq]').forEach(b => b.onclick = () => {
+      const e = b.dataset.myeq; mine.has(e) ? mine.delete(e) : mine.add(e);
+      b.classList.toggle('active', mine.has(e)); b.textContent = (mine.has(e) ? '\u2713 ' : '') + e;
+    });
+    sh.querySelector('#eqf-done').onclick = async () => {
+      const pick = sh.querySelector('[name=eqf]:checked');
+      S.exEquip = pick ? pick.value : '';
+      const list = [...mine];
+      if (list.join('|') !== myEquip().join('|') && !S.offline) {
+        const r = await sb.auth.updateUser({ data: { equipment: list } });
+        if (!r.error && r.data && r.data.user && S.session) S.session.user = r.data.user;
+        else if (r.error) toast('Could not save your equipment');
+      }
+      closeSheet(); done();
+    };
+  });
 }
 
 function manageFoldersSheet(cat) {
