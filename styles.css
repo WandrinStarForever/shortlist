@@ -510,3 +510,7 @@ details.r-folder .item { box-shadow: none; background: var(--bg, #f6f4ef); }
 
 .wrap-chips { flex-wrap: wrap; overflow: visible; }
 .lib-count { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+/* Long titles wrap instead of pushing the star (or buttons) off the right edge */
+.item > .grow, .item > a.grow { min-width: 0; }
+.item .title, .item .sub { overflow-wrap: anywhere; }
+.item .fav-btn { flex: none; }

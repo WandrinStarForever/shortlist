@@ -391,7 +391,7 @@ function renderAuth(mode = 'signin', errMsg = '') {
     <div class="auth">
       <img class="logo" src="icons/icon-192.png" alt="">
       <h2>${mode === 'signin' ? 'Welcome back' : 'Create your account'}</h2>
-      <p class="muted">Your saved videos, workouts and weekly plan, shared between the two of you.</p>
+      <p class="muted">Your saved workout videos, routines and weekly plan, in one place.</p>
       <form class="stack" id="auth-form" style="margin-top:18px">
         <label class="field">Email<input class="input" type="email" name="email" autocomplete="email" required></label>
         <label class="field">Password<span class="pw-wrap"><input class="input" type="password" name="password" minlength="6"
@@ -399,8 +399,8 @@ function renderAuth(mode = 'signin', errMsg = '') {
           <button type="button" class="pw-eye" id="pw-eye" aria-label="Show password" aria-pressed="false">${EYE.show}</button></span></label>
         ${errMsg ? `<div class="error">${esc(errMsg)}</div>` : ''}
         <button class="btn big block" type="submit">${mode === 'signin' ? 'Sign in' : 'Create account'}</button>
-        <button class="btn ghost" type="button" id="auth-switch">
-          ${mode === 'signin' ? 'New here? Create an account' : 'Already have an account? Sign in'}</button>
+        ${mode === 'signin' ? '<p class="small muted" style="text-align:center;margin:4px 0 0">Snipset is invite-only while we test it.</p>'
+          : '<button class="btn ghost" type="button" id="auth-switch">Already have an account? Sign in</button>'}
       </form>
     </div>`;
   $('#pw-eye').onclick = () => {
@@ -410,7 +410,7 @@ function renderAuth(mode = 'signin', errMsg = '') {
     b.setAttribute('aria-label', show ? 'Hide password' : 'Show password'); b.setAttribute('aria-pressed', String(show));
     inp.focus();
   };
-  $('#auth-switch').onclick = () => renderAuth(mode === 'signin' ? 'signup' : 'signin');
+  const sw2 = $('#auth-switch'); if (sw2) sw2.onclick = () => renderAuth(mode === 'signin' ? 'signup' : 'signin');
   $('#auth-form').onsubmit = async e => {
     e.preventDefault();
     const f = new FormData(e.target);
@@ -576,10 +576,11 @@ function renderHome() {
     <button type="button" class="btn ghost block" id="home-log" style="margin-top:4px">${HOME_ICONS.log} Log a set for any exercise</button>
     ${recent.length ? `<div class="row spread" style="margin-top:14px"><h2 style="margin:0">Recently saved</h2><a href="#library" class="small view-all">View all</a></div>
     <div class="list" style="margin-top:8px">${recent.map(c => {
-      const t = thumbFor(c); const n = S.exercises.filter(x => x.clip_id === c.id).length;
+      const t = thumbFor(c); const exs = S.exercises.filter(x => x.clip_id === c.id), n = exs.length;
+      const len = clipTime(c), fa = n === 1 && isFollowAlong(exs[0]);
       return `<a class="item" href="#clip/${c.id}"><div class="mini ${t ? '' : 'novid'}">${t ? `<img src="${esc(t)}" alt="">` : ''}</div>
         <div class="grow"><div class="title">${esc(c.title || 'Untitled')}</div>
-        <div class="sub">${esc(c.category)}${n ? ` \u00b7 ${n} exercise${n === 1 ? '' : 's'}` : ' \u00b7 not in a routine yet'}</div></div></a>`;
+        <div class="sub">${esc(c.category)}${fa ? ' \u00b7 Follow-along workout' : n ? ` \u00b7 ${n} exercise${n === 1 ? '' : 's'}` : ' \u00b7 no exercises yet'}${len ? ` \u00b7 ${fmtLen(len)}` : ''}</div></div></a>`;
     }).join('')}</div>` : ''}`;
   view.querySelectorAll('.hero-again').forEach(a => a.addEventListener('click', clearPlayState));
   const dr = $('#discard-resume'); if (dr) dr.onclick = async () => {
