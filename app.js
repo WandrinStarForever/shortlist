@@ -252,18 +252,18 @@ async function loadAll() {
     if (!snap) throw e;
     await readQueue();
     Object.assign(S, { cats: snap.cats, clips: snap.clips, exercises: snap.exercises, workouts: snap.workouts,
-      items: snap.items, schedule: snap.schedule, folders: snap.folders, logs: snap.logs, members: snap.members || [], favs: new Set(snap.favs || []), favClips: new Set(snap.favClips || []), loaded: true, offline: true });
+      items: snap.items, schedule: snap.schedule, folders: snap.folders, logs: snap.logs, members: snap.members || [], favs: new Set(snap.favs || []), favClips: new Set(snap.favClips || []), sessions: snap.sessions || [], loaded: true, offline: true });
     mergeQueued();
   }
   updateOfflineBar();
 }
 function snapshot() {
   const { cats, clips, exercises, workouts, items, schedule, folders, logs, members } = S;
-  OFF.saveSnapshot({ cats, clips, exercises, workouts, items, schedule, folders, logs, members, favs: [...(S.favs || [])], favClips: [...(S.favClips || [])] });
+  OFF.saveSnapshot({ cats, clips, exercises, workouts, items, schedule, folders, logs, members, favs: [...(S.favs || [])], favClips: [...(S.favClips || [])], sessions: (S.sessions || []).slice(0, 200) });
 }
 async function loadOnline() {
   await flushQueue();
-  const [cats, clips, exercises, workouts, items, schedule, folders, logs, exClips, admin, members, favs, favClips] = await Promise.all([
+  const [cats, clips, exercises, workouts, items, schedule, folders, logs, exClips, admin, members, favs, favClips, sessions] = await Promise.all([
     sb.from('categories').select('*').order('position'),
     sb.from('clips').select('*').order('created_at', { ascending: false }),
     sb.from('exercises').select('*').order('created_at'),
@@ -277,6 +277,7 @@ async function loadOnline() {
     sb.from('household_members').select('*'),
     sb.from('favorites').select('exercise_id'),
     sb.from('favorite_clips').select('clip_id'),
+    sb.from('workout_sessions').select('*').order('ended_at', { ascending: false }).limit(1000),
   ]);
   const err = [cats, clips, exercises, workouts, items, schedule, folders, logs].find(r => r.error);
   // Household's own videos for built-in exercises (older databases without the table just skip this).
@@ -288,6 +289,7 @@ async function loadOnline() {
   S.members = members && !members.error ? members.data : [];
   S.favs = new Set(favs && !favs.error ? favs.data.map(r => r.exercise_id) : []);
   S.favClips = new Set(favClips && !favClips.error ? favClips.data.map(r => r.clip_id) : []);
+  S.sessions = sessions && !sessions.error ? sessions.data : [];
   if (err) throw err.error;
   S.folders = folders.data;
   S.logs = logs.data;
@@ -522,7 +524,8 @@ function renderHome() {
   const planned = S.schedule.filter(s => s.day_of_week === d).map(s => byId(S.workouts, s.workout_id)).filter(Boolean);
   const weekStart = new Date(); weekStart.setHours(0, 0, 0, 0); weekStart.setDate(weekStart.getDate() - todayIdx());
   const weekLogs = S.logs.filter(l => new Date(l.performed_at) >= weekStart);
-  const daysTrained = new Set(weekLogs.map(l => dayKey(l.performed_at))).size;
+  const weekSess = (S.sessions || []).filter(x => new Date(x.ended_at) >= weekStart);
+  const daysTrained = new Set([...weekLogs.map(l => dayKey(l.performed_at)), ...weekSess.map(x => dayKey(x.ended_at))]).size;
   const plannedDays = new Set(S.schedule.map(s => s.day_of_week)).size;
   // Only videos the household saved itself (Snipset examples weren't "saved" by them).
   const recent = myClips().filter(c => c.category !== 'Recipes' && !c.is_stock).slice(0, 3);
@@ -551,9 +554,9 @@ function renderHome() {
         const todayKey = dayKey(Date.now());
         const doneSets = S.logs.filter(l => l.workout_id === w.id && dayKey(l.performed_at) === todayKey).length;
         const inProgress = resume && resume.wid === w.id;
-        if (doneSets && !inProgress) {
+        if (finishedOn(w.id, todayKey) && !inProgress) {
           return `<div class="hero-row done"><div class="grow"><div class="hero-title">\u2713 ${esc(w.name)}</div>
-            <div class="hero-sub">Done today \u00b7 ${doneSets} set${doneSets === 1 ? '' : 's'} logged</div></div>
+            <div class="hero-sub">Done today${doneSets ? ` \u00b7 ${doneSets} set${doneSets === 1 ? '' : 's'} logged` : ''}</div></div>
             <a class="btn secondary hero-done-btn" href="#history">Progress</a></div>
             <a class="hero-again" href="#play/${w.id}">Do it again</a>`;
         }
@@ -572,7 +575,7 @@ function renderHome() {
         <span class="wk-sum">${plannedDays ? `${daysTrained} of ${plannedDays} planned day${plannedDays === 1 ? '' : 's'}` : `${daysTrained} day${daysTrained === 1 ? '' : 's'} trained`} \u00b7 ${weekLogs.length} set${weekLogs.length === 1 ? '' : 's'}</span></div>
       <div class="wk-days">${DAYS.map((dn, i) => {
         const key = (() => { const x = new Date(weekStart); x.setDate(x.getDate() + i); return dayKey(x.getTime()); })();
-        const trained = weekLogs.some(l => dayKey(l.performed_at) === key);
+        const trained = trainedOn(key);
         const plan = S.schedule.some(s => s.day_of_week === i);
         const cls = trained ? 'done' : i === d ? 'today' : plan ? 'plan' : '';
         return `<a class="wk-day ${cls}" href="#week" title="${dn}"><span>${dn[0]}</span><i>${trained ? '\u2713' : i === d ? '\u25B6' : plan ? '\u2022' : ''}</i></a>`;
@@ -944,6 +947,20 @@ function graphHTML(ex, all) {
 }
 
 // ---------- History ----------
+// ---------- Finished workouts ----------
+// Reaching the end of a routine is saved as a finished workout, even if steps were skipped,
+// so Home and Plan can tick it off.
+async function recordSession(wid, startTs, endTs, sets) {
+  const row = { workout_id: wid, started_at: new Date(startTs).toISOString(), ended_at: new Date(endTs).toISOString(), sets };
+  S.sessions = S.sessions || [];
+  S.sessions.unshift({ ...row, id: 'local-' + endTs });
+  if (S.offline) return;
+  try { const r = await sb.from('workout_sessions').insert(row).select().single(); if (!r.error && r.data) S.sessions[0] = r.data; } catch {}
+}
+const finishedOn = (wid, key) => (S.sessions || []).some(x => x.workout_id === wid && dayKey(x.ended_at) === key)
+  || S.logs.some(l => l.workout_id === wid && dayKey(l.performed_at) === key);
+const trainedOn = key => (S.sessions || []).some(x => dayKey(x.ended_at) === key) || S.logs.some(l => dayKey(l.performed_at) === key);
+
 // ---------- Progress dashboard ----------
 // Sessions are a workout's sets on one day (or the hand-logged sets of a day).
 function sessionsOf(logs) {
@@ -2410,12 +2427,12 @@ function renderWeek() {
       const day = dateOf(i), key = dayKey(day);
       const rows = S.schedule.filter(s => s.day_of_week === i).sort((a, b) => a.position - b.position)
         .map(s => ({ s, w: byId(S.workouts, s.workout_id) })).filter(r => r.w);
-      const trained = S.logs.some(l => dayKey(l.performed_at) === key);
+      const trained = trainedOn(key);
       return `<div class="plan-day ${i === t ? 'today' : ''} ${i < t ? 'past' : ''}">
         <div class="plan-date"><span>${d.slice(0, 3)}</span><strong>${day.getDate()}</strong>${trained ? '<em class="done-tick" aria-label="Trained">\u2713</em>' : ''}</div>
         <div class="plan-items">${rows.map(({ s, w }) => {
           const st = workoutStats(w);
-          const done = S.logs.some(l => l.workout_id === w.id && dayKey(l.performed_at) === key);
+          const done = finishedOn(w.id, key);
           return `<div class="plan-item ${done ? 'done' : ''}">
             <a href="#workout/${w.id}" class="grow"><div class="title">${esc(w.name)}${done ? ' <span class="done-label">\u2713 Done</span>' : ''}</div>
               <div class="sub">${esc(routineCountLabel(w))} \u00b7 about ${st.mins} min</div></a>
@@ -2707,6 +2724,7 @@ async function renderPlay(id) {
       <div style="margin-top:10px"><a href="#history" style="color:var(--accent)">See it in Progress</a></div>
       <div style="margin-top:18px"><a class="btn accent" href="#home">Home</a></div></div>`;
     if (HEALTH.isNative() && HEALTH.syncWanted()) sendToHealth(w, startTs, endTs, P.logged);
+    recordSession(w.id, startTs, endTs, nLogged);
   };
   els.main.onclick = () => {
     const st = steps[P.i];
@@ -2719,7 +2737,12 @@ async function renderPlay(id) {
     } else { logCurrent(st.mode === 'follow' ? Math.max(1, Math.round((Date.now() - (P.stepStart || Date.now())) / 1000)) : undefined); go(1); }
   };
   $('#prev').onclick = () => go(-1);
-  $('#next').onclick = () => go(1);
+  $('#next').onclick = () => {
+    // Skipping a timed step part-way still logs the time already done.
+    const st = steps[P.i];
+    if (st && st.kind === 'work' && st.seconds && P.left < st.seconds && !P.logged[P.i]) logCurrent(Math.max(1, st.seconds - P.left));
+    go(1);
+  };
   const pauseForAway = () => {
     if (!P.running) return;
     P.running = false;
