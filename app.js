@@ -481,7 +481,13 @@ const dayLabel = key => {
   if (key === today) return 'Today';
   if (key === yest) return 'Yesterday';
   const [y, m, d] = key.split('-').map(Number);
-  return new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
+  const day = new Date(y, m - 1, d);
+  // Say whether it was this week or last week, so last Saturday isn't mistaken for today.
+  const monday = new Date(); monday.setHours(0, 0, 0, 0); monday.setDate(monday.getDate() - todayIdx());
+  const lastMonday = new Date(monday); lastMonday.setDate(monday.getDate() - 7);
+  const label = day.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
+  if (day < monday && day >= lastMonday) return `Last ${label}`;
+  return label;
 };
 function fmtDur(s) { s = Math.round(s); return s >= 60 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} min` : `${s}s`; }
 function fmtSet(l) {
