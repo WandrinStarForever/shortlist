@@ -39,7 +39,7 @@ async function resolveFile(path) {
   if (!url) toast(navigator.onLine ? 'Couldn\u2019t load the video file' : 'This video isn\u2019t saved on your phone yet');
   return url;
 }
-const mountPlayer = (el, clip, opts = {}) => mountRaw(el, clip, { ...opts, resolveFile, onDuration: d => noteDuration(clip, d) });
+const mountPlayer = (el, clip, opts = {}) => mountRaw(el, clip, { controls: !isLoopClip(clip), ...opts, resolveFile, onDuration: d => noteDuration(clip, d) });
 // Remember a video's length the first time a player reports it, so lists can show times.
 const isLoopClip = c => /^movekit\//.test(c.storage_path || '');
 function noteDuration(clip, d) {
@@ -1516,7 +1516,7 @@ function buildRoutineSheet() {
       <div><div class="small muted" style="font-weight:700;margin-bottom:6px">Order and sets</div>
         <div class="list" id="br-list">${listHTML()}</div></div>
       <div><div class="small muted" style="font-weight:700;margin-bottom:6px">Repeat on</div>
-        <div class="chips" id="br-days">${DAYS.map((d, i) => `<button type="button" class="chip ${preDays.has(i) ? 'active' : ''}" data-d="${i}">${d.slice(0, 3)}</button>`).join('')}</div></div>
+        <div class="chips day-chips" id="br-days">${DAYS.map((d, i) => `<button type="button" class="chip ${preDays.has(i) ? 'active' : ''}" data-d="${i}">${d.slice(0, 3)}</button>`).join('')}</div></div>
       <button class="btn big block" type="submit">Save routine</button>
     </form>`, sh => {
     const f = sh.querySelector('#br');
@@ -2169,7 +2169,7 @@ function renderWorkout(id) {
     ${S.isAdmin && (!w.is_stock || w.household_id) ? `<button class="btn secondary block" id="w-publish" style="margin-top:8px">${w.is_stock ? 'Move back to household routines' : 'Make it a Snipset example'}</button>` : ''}
     ${workoutPaths(id).length ? `<button class="btn secondary block" id="w-offline" style="margin-top:8px">\u2B07 Download for offline</button>` : ''}
     <h2>Days</h2>
-    <div class="chips">${DAYS.map((d, i) => `<button class="chip ${days.has(i) ? 'active' : ''}" data-day="${i}">${d.slice(0, 3)}</button>`).join('')}</div>
+    <div class="chips day-chips">${DAYS.map((d, i) => `<button class="chip ${days.has(i) ? 'active' : ''}" data-day="${i}">${d.slice(0, 3)}</button>`).join('')}</div>
     <div class="ex-head"><h2>Exercises</h2>${editable ? '<button class="btn secondary" id="add-items-top">+ Add</button>' : ''}</div>
     ${editable && items.length ? '<p class="small muted" style="margin:-4px 0 8px">Tap an exercise to change its sets, reps or rest. Use the arrows to reorder, or the bin to remove it.</p>' : ''}
     <div class="list">

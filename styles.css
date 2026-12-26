@@ -514,3 +514,6 @@ details.r-folder .item { box-shadow: none; background: var(--bg, #f6f4ef); }
 .item > .grow, .item > a.grow { min-width: 0; }
 .item .title, .item .sub { overflow-wrap: anywhere; }
 .item .fav-btn { flex: none; }
+/* Weekday picker: all seven days fit on one row */
+.day-chips { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; overflow: visible; }
+.day-chips .chip { padding: 8px 0; justify-content: center; text-align: center; min-width: 0; font-size: 14px; }
