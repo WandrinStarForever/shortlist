@@ -494,3 +494,5 @@ details.r-folder .item { box-shadow: none; background: var(--bg, #f6f4ef); }
 .crumb { font-weight: 800; padding: 0 6px; }
 .on-filter { outline: 2px solid var(--accent); }
 @media (min-width: 640px) { .group-grid { grid-template-columns: repeat(3, 1fr); } }
+
+.lib-count { margin: 8px 2px 0; }

@@ -1095,12 +1095,9 @@ function renderLibrary(cat, folderId) {
 
   view.innerHTML = `
     ${libSwitch('videos')}
-    <input class="input" id="vid-q" type="search" placeholder="Search saved videos" value="${esc(S.vidQuery || '')}" style="margin-top:10px" autocomplete="off">
-    <div class="row spread" style="margin-top:10px;gap:8px">
-      <span class="small muted">${list.length} video${list.length === 1 ? '' : 's'}</span>
-      <div class="seg view-seg" role="group" aria-label="Library view">
-        <button data-view="compact" class="${libMode() === 'compact' ? 'on' : ''}">\u2630 List</button>
-        <button data-view="gallery" class="${libMode() === 'gallery' ? 'on' : ''}">\u25A6 Gallery</button></div>
+    <div class="row" style="margin-top:10px;gap:8px">
+      <input class="input grow" id="vid-q" type="search" placeholder="Search saved videos" value="${esc(S.vidQuery || '')}" autocomplete="off">
+      <button class="btn secondary ${src !== 'all' ? 'on-filter' : ''}" id="vid-filter" aria-label="View and filter">\u2630 View${src !== 'all' ? ' \u00b7 1' : ''}</button>
     </div>
     <div class="chips" id="cats" style="margin-top:8px">
       <a class="chip ${active === 'All' ? 'active' : ''}" href="${hrefFor('All')}">All</a>
@@ -1113,15 +1110,14 @@ function renderLibrary(cat, folderId) {
       ${folders.map(f => `<a class="chip small-chip ${f.id === activeFolder ? 'active' : ''}" href="${hrefFor(active, f.id)}">${esc(f.name)}</a>`).join('')}
       ${picking ? '' : '<button class="chip small-chip" id="manage-folders">Folders\u2026</button>'}
     </div>` : ''}
-    ${hasStock ? `<div class="seg src-seg" role="group" aria-label="Show videos from">
-      ${[['all', 'All videos'], ['household', 'Household'], ['snipset', 'Snipset']].map(([k, l]) => `<button data-src="${k}" class="${src === k ? 'on' : ''}">${l}</button>`).join('')}</div>` : ''}
+    <div class="small muted lib-count">${list.length} video${list.length === 1 ? '' : 's'}${src !== 'all' ? ` \u00b7 ${src === 'snipset' ? 'Snipset examples' : 'your household'} <button class="link-btn" id="clear-src">Show all \u2715</button>` : ''}</div>
     ${picking ? '<p class="muted small" style="margin:6px 2px 0">Tap the videos you want in this routine. Switch categories and folders as you go.</p>' : ''}
     ${body}
     ${picking ? `<div class="pick-bar"><span><b id="pick-count">${S.picking.size}</b> picked</span>
       <button class="btn accent" id="pick-done" ${S.picking.size ? '' : 'disabled'}>${S.pickTarget ? 'Add to routine' : 'Make routine'}</button></div>` : ''}`;
 
-  view.querySelectorAll('[data-view]').forEach(b => b.onclick = () => { localStorage.setItem('libView', b.dataset.view); renderLibrary(cat, folderId); });
-  view.querySelectorAll('[data-src]').forEach(b => b.onclick = () => { localStorage.setItem('libSource', b.dataset.src); renderLibrary(cat, folderId); });
+  $('#vid-filter').onclick = () => videoViewSheet(hasStock, () => renderLibrary(cat, folderId));
+  const cs = $('#clear-src'); if (cs) cs.onclick = () => { localStorage.setItem('libSource', 'all'); renderLibrary(cat, folderId); };
   view.querySelectorAll('.clip-row[data-path]').forEach(async r => {
     if (await OFF.isVideoSaved(r.dataset.path)) { const b = r.querySelector('.off-badge'); if (b) b.hidden = false; }
   });
@@ -1159,6 +1155,28 @@ function renderLibrary(cat, folderId) {
     });
     $('#pick-done').onclick = () => buildRoutineSheet();
   }
+}
+
+// Videos: list or gallery, and whose videos to show.
+function videoViewSheet(hasStock, done) {
+  const src = localStorage.getItem('libSource') || 'all';
+  openSheet(`<h3>View</h3>
+    <div class="seg view-seg" role="group" aria-label="Library view">
+      <button data-view="compact" class="${libMode() === 'compact' ? 'on' : ''}">\u2630 List</button>
+      <button data-view="gallery" class="${libMode() === 'gallery' ? 'on' : ''}">\u25A6 Gallery</button></div>
+    ${hasStock ? `<h2>Show videos from</h2><div class="list">
+      ${[['all', 'Everyone (your household and Snipset)'], ['household', 'Your household'], ['snipset', 'Snipset examples']].map(([k, l]) =>
+        `<label class="item radio-row"><input type="radio" name="src" value="${k}" ${src === k ? 'checked' : ''}><span class="title">${l}</span></label>`).join('')}</div>` : ''}
+    <button class="btn block" id="vv-done" style="margin-top:14px">Done</button>`, sh => {
+    sh.querySelectorAll('[data-view]').forEach(b => b.onclick = () => {
+      localStorage.setItem('libView', b.dataset.view);
+      sh.querySelectorAll('[data-view]').forEach(x => x.classList.toggle('on', x === b));
+    });
+    sh.querySelector('#vv-done').onclick = () => {
+      const r = sh.querySelector('[name=src]:checked'); if (r) localStorage.setItem('libSource', r.value);
+      closeSheet(); done();
+    };
+  });
 }
 
 // Library header: switch between videos and the exercise list.
