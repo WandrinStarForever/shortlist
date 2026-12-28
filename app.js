@@ -386,7 +386,7 @@ const EYE = {
   show: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
   hide: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.6 5.1A10.6 10.6 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-2.6 3.6M6.6 6.6C3.7 8.4 2 12 2 12s3.5 7 10 7c1.9 0 3.5-.6 4.9-1.5"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/><path d="M3 3l18 18"/></svg>',
 };
-function renderAuth(mode = 'signin', errMsg = '') {
+function renderAuth(mode = 'signin', errMsg = '', infoMsg = '') {
   setTitle('Snipset');
   $('#tabbar').hidden = true; $('#fab').hidden = true;
   view.innerHTML = `
@@ -400,8 +400,9 @@ function renderAuth(mode = 'signin', errMsg = '') {
           autocomplete="${mode === 'signin' ? 'current-password' : 'new-password'}" required>
           <button type="button" class="pw-eye" id="pw-eye" aria-label="Show password" aria-pressed="false">${EYE.show}</button></span></label>
         ${errMsg ? `<div class="error">${esc(errMsg)}</div>` : ''}
+        ${infoMsg ? `<div class="auth-info">${esc(infoMsg)}</div>` : ''}
         <button class="btn big block" type="submit">${mode === 'signin' ? 'Sign in' : 'Create account'}</button>
-        ${mode === 'signin' ? '<p class="small muted" style="text-align:center;margin:4px 0 0">Snipset is invite-only while we test it.</p>'
+        ${mode === 'signin' ? '<button class="btn ghost" type="button" id="auth-forgot">Forgot password?</button><p class="small muted" style="text-align:center;margin:4px 0 0">Snipset is invite-only while we test it.</p>'
           : '<button class="btn ghost" type="button" id="auth-switch">Already have an account? Sign in</button>'}
       </form>
     </div>`;
@@ -411,6 +412,15 @@ function renderAuth(mode = 'signin', errMsg = '') {
     const b = $('#pw-eye'); b.innerHTML = show ? EYE.hide : EYE.show;
     b.setAttribute('aria-label', show ? 'Hide password' : 'Show password'); b.setAttribute('aria-pressed', String(show));
     inp.focus();
+  };
+  const fg = $('#auth-forgot');
+  if (fg) fg.onclick = async () => {
+    const email = $('#auth-form [name=email]').value.trim();
+    if (!/^\S+@\S+\.\S+$/.test(email)) return renderAuth('signin', 'Type your email above first, then tap \u201cForgot password?\u201d.');
+    fg.disabled = true; fg.textContent = 'Sending\u2026';
+    const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: APP_URL });
+    if (error) return renderAuth('signin', /rate|many/i.test(error.message) ? 'Too many emails sent just now. Wait a few minutes and try again.' : error.message);
+    renderAuth('signin', '', `If ${email} has a Snipset account, we\u2019ve emailed it a link to choose a new password. Open the link on this phone; it works once and expires after an hour.`);
   };
   const sw2 = $('#auth-switch'); if (sw2) sw2.onclick = () => renderAuth(mode === 'signin' ? 'signup' : 'signin');
   $('#auth-form').onsubmit = async e => {
@@ -675,6 +685,51 @@ function renderHelp() {
   $('#gs-restart').onclick = () => { restartGetStarted(); location.hash = '#home'; };
 }
 
+const APP_URL = 'https://snipset.app/';
+// kind: 'change' (from Settings), 'recovery' (forgot-password link) or 'invite' (first sign-in from an invitation).
+function passwordSheet(kind = 'change') {
+  const head = { change: 'Change password', recovery: 'Choose a new password', invite: 'Welcome! Choose your password' }[kind];
+  const lead = kind === 'invite' ? 'You\u2019ll use this with your email to sign in to Snipset.'
+    : kind === 'recovery' ? 'You\u2019re signed in from the reset link. Pick a new password to finish.' : '';
+  openSheet(`<h3>${head}</h3>${lead ? `<p class="small muted" style="margin-top:-4px">${lead}</p>` : ''}
+    <form class="stack" id="pw-form">
+      <label class="field">New password<input class="input" type="password" name="p1" minlength="6" autocomplete="new-password" required></label>
+      <label class="field">Type it again<input class="input" type="password" name="p2" minlength="6" autocomplete="new-password" required></label>
+      <label class="row small" style="gap:8px"><input type="checkbox" id="pw-show"> Show passwords</label>
+      <div class="error" id="pw-err" hidden></div>
+      <button class="btn block" type="submit">Save password</button>
+    </form>`, sh => {
+    const f = sh.querySelector('#pw-form'), err = sh.querySelector('#pw-err');
+    sh.querySelector('#pw-show').onchange = e => f.querySelectorAll('input.input').forEach(i => i.type = e.target.checked ? 'text' : 'password');
+    f.onsubmit = async e => {
+      e.preventDefault();
+      const p1 = f.elements.p1.value, p2 = f.elements.p2.value;
+      const fail = m => { err.textContent = m; err.hidden = false; };
+      if (p1.length < 6) return fail('Use at least 6 characters.');
+      if (p1 !== p2) return fail('The two passwords don\u2019t match.');
+      const btn = f.querySelector('[type=submit]'); btn.disabled = true; btn.textContent = 'Saving\u2026';
+      const { error } = await sb.auth.updateUser({ password: p1 });
+      btn.disabled = false; btn.textContent = 'Save password';
+      if (error) return fail(/different from the old/i.test(error.message) ? 'That\u2019s your current password. Choose a different one.'
+        : /session|expired|jwt/i.test(error.message) ? 'Your sign-in has expired. Sign out, sign in again, then change your password.' : error.message);
+      closeSheet(); toast('Password saved');
+    };
+  });
+}
+
+// A link from a Snipset email (password reset or invitation) lands here with sign-in details after the #.
+async function readAuthLink() {
+  const h = location.hash.slice(1);
+  if (!/(^|&)(access_token|error_code|error)=/.test(h)) return null;
+  const p = new URLSearchParams(h);
+  history.replaceState(null, '', location.pathname + location.search);
+  if (p.get('error') || p.get('error_code')) return { error: /expired|invalid/i.test(p.get('error_description') || p.get('error_code') || '')
+    ? 'That link has expired or was already used. Tap \u201cForgot password?\u201d to get a new one.' : (p.get('error_description') || 'That link didn\u2019t work.').replace(/\+/g, ' ') };
+  const { error } = await sb.auth.setSession({ access_token: p.get('access_token'), refresh_token: p.get('refresh_token') });
+  if (error) return { error: 'That link has expired or was already used. Tap \u201cForgot password?\u201d to get a new one.' };
+  return { kind: p.get('type') === 'invite' ? 'invite' : p.get('type') === 'recovery' ? 'recovery' : null };
+}
+
 function settingsSheet() {
   const email = (S.session && S.session.user && S.session.user.email) || '';
   openSheet(`<h3>Settings</h3>
@@ -691,6 +746,7 @@ function settingsSheet() {
         <button class="btn secondary block" id="gh-connect" hidden>Connect Google Health</button>
         <button class="btn ghost block" id="gh-settings" style="margin-top:6px" hidden>Open Health Connect</button></div>` : ''}
       <p class="small muted" style="margin:6px 0 0">Signed in as ${esc(email)}. Your logged sets and weekly plan are private to you; your household shares its videos, exercises and routines.</p>
+      <button class="btn secondary block" id="change-pw">Change password</button>
       <button class="btn secondary block" id="sign-out">Sign out on this device</button>
       <p class="small muted" style="margin:14px 0 0;text-align:center">Exercise animations and exercise data by <a href="https://movekit.com" target="_blank" rel="noopener">MoveKit</a> (data under CC BY 4.0).</p>
     </div>`, sh => {
@@ -699,6 +755,7 @@ function settingsSheet() {
       sh.querySelectorAll('[data-u]').forEach(x => x.classList.toggle('on', x === b));
       toast(`Weights in ${b.dataset.u}`);
     });
+    sh.querySelector('#change-pw').onclick = () => { closeSheet(); passwordSheet('change'); };
     sh.querySelector('#sign-out').onclick = async () => { closeSheet(); await sb.auth.signOut({ scope: 'local' }); };
     if (HEALTH.isNative()) {
       const gi = sh.querySelector('#gh-info'), gc = sh.querySelector('#gh-connect'), gs = sh.querySelector('#gh-settings');
@@ -2834,6 +2891,7 @@ function consumeShare() {
 async function boot() {
   await readShare();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  let link = null; try { link = await readAuthLink(); } catch {}
   const { data } = await sb.auth.getSession();
   S.session = data.session;
   sb.auth.onAuthStateChange(async (_e, session) => {
@@ -2842,7 +2900,8 @@ async function boot() {
     if (!session) { S.loaded = false; route(); }
   });
   if (S.session) { try { await loadAll(); } catch { toast('No connection, and nothing saved on this phone yet'); } }
-  route();
+  if (link && link.error && !S.session) renderAuth('signin', link.error); else route();
+  if (S.session && link && link.kind) passwordSheet(link.kind);
   if (S.session) { consumeShare(); setTimeout(autoSaveToday, 4000); }
 }
 boot();
