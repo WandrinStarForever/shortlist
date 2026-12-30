@@ -2269,7 +2269,8 @@ function wireTrimEditor(sh, f, clip, startSec) {
   const seek = t => { try { tp.seekTo(r1(t)); } catch {} };
   const pause = () => { try { tp.pause(); } catch {} };
   // YouTube starts playing when you seek a video that hasn't played yet; stay on the frame instead.
-  const seekStill = t => { seek(t); pause(); stillUntil = Date.now() + 6000; };
+  const cancelPrime = () => { if (primed === 'starting') { primed = true; try { tp.setMuted(false); } catch {} } };
+  const seekStill = t => { cancelPrime(); seek(t); pause(); stillUntil = Date.now() + 6000; };
   // Which time the timeline changes: Start until it's set, then End. Tapping a box or chip switches.
   let active = f.start.value.trim() ? 'end' : 'start';
   const setActive = w => {
@@ -2321,7 +2322,7 @@ function wireTrimEditor(sh, f, clip, startSec) {
   sh.querySelector('#trim-preview').onclick = () => {
     const s = val('start') ?? 0, e = val('end');
     if (e != null && e <= s) return toast('End needs to be after start');
-    stillUntil = 0; seek(s); stopAt = e; try { tp.play(); } catch {}
+    cancelPrime(); stillUntil = 0; seek(s); stopAt = e; try { tp.play(); } catch {}
   };
   f.addEventListener('input', e => { if (e.target.name === 'start' || e.target.name === 'end') draw(); });
   // Timeline: tap or drag. The video follows, and so does the highlighted time (Start or End).
@@ -2337,7 +2338,7 @@ function wireTrimEditor(sh, f, clip, startSec) {
   bar.addEventListener('pointerdown', ev => {
     if (!dur) return;
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
-    dragging = true; stopAt = null; stillUntil = Date.now() + 6000; pause();
+    cancelPrime(); dragging = true; stopAt = null; stillUntil = Date.now() + 6000; pause();
     try { bar.setPointerCapture(ev.pointerId); } catch {}
     ev.preventDefault(); follow(ev);
   });
