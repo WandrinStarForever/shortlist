@@ -2250,16 +2250,15 @@ function wireTrimEditor(sh, f, clip, startSec) {
   const mS = bar.querySelector('[data-mark=start]'), mE = bar.querySelector('[data-mark=end]');
   const nowEl = sh.querySelector('#trim-now'), durEl = sh.querySelector('#trim-dur');
   if (S.player) try { S.player.pause(); } catch {}
-  let dur = clip.duration_sec || 0, stopAt = null, dragging = false, holdHead = 0, lastSeek = 0;
-  const tp = mountPlayer(box, clip, { start: parseTime(f.start.value) ?? startSec ?? 0, onDuration: d => { dur = d; draw(); } });
+  let dur = clip.duration_sec || 0, stopAt = null, dragging = false, holdHead = 0, lastSeek = 0, stillUntil = 0, lastT = null;
+  const tp = mountPlayer(box, clip, { start: parseTime(f.start.value) ?? startSec ?? 0, onDuration: d => { dur = d; draw(); }, onPlaying: () => { if (Date.now() < stillUntil) { stillUntil = 0; pause(); } } });
   const r1 = x => Math.max(0, Math.round(x * 10) / 10);
   const val = w => parseTime(f[w].value);
   const setVal = (w, t) => { f[w].value = fmtTime(r1(t)); f[w].dispatchEvent(new Event('input', { bubbles: true })); draw(); };
   const seek = t => { try { tp.seekTo(r1(t)); } catch {} };
   const pause = () => { try { tp.pause(); } catch {} };
   // YouTube starts playing when you seek a video that hasn't played yet; stay on the frame instead.
-  let stillUntil = 0, lastT = null;
-  const seekStill = t => { seek(t); pause(); stillUntil = Date.now() + 3000; };
+  const seekStill = t => { seek(t); pause(); stillUntil = Date.now() + 6000; };
   // Which time the timeline changes: Start until it's set, then End. Tapping a box or chip switches.
   let active = f.start.value.trim() ? 'end' : 'start';
   const setActive = w => {
@@ -2288,7 +2287,7 @@ function wireTrimEditor(sh, f, clip, startSec) {
     const t = tp.getTime();
     if (t == null) return;
     // If the video started by itself after a seek, stop it on that frame.
-    if (Date.now() < stillUntil && lastT != null && t > lastT + 0.05) pause();
+    if (Date.now() < stillUntil && lastT != null && t > lastT + 0.05) { stillUntil = 0; pause(); }
     lastT = t;
     showHead(t);
     if (stopAt != null && t >= stopAt) { stopAt = null; pause(); }
@@ -2327,7 +2326,7 @@ function wireTrimEditor(sh, f, clip, startSec) {
   bar.addEventListener('pointerdown', ev => {
     if (!dur) return;
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
-    dragging = true; stopAt = null; stillUntil = Date.now() + 3000; pause();
+    dragging = true; stopAt = null; stillUntil = Date.now() + 6000; pause();
     try { bar.setPointerCapture(ev.pointerId); } catch {}
     ev.preventDefault(); follow(ev);
   });
