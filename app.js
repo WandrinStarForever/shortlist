@@ -2257,6 +2257,8 @@ function wireTrimEditor(sh, f, clip, startSec) {
   const setVal = (w, t) => { f[w].value = fmtTime(r1(t)); f[w].dispatchEvent(new Event('input', { bubbles: true })); draw(); };
   const seek = t => { try { tp.seekTo(r1(t)); } catch {} };
   const pause = () => { try { tp.pause(); } catch {} };
+  // YouTube starts playing when you seek a video that hasn't played yet; stay on the frame instead.
+  const seekStill = t => { seek(t); pause(); setTimeout(pause, 300); setTimeout(pause, 900); };
   // Which time the timeline changes: Start until it's set, then End. Tapping a box or chip switches.
   let active = f.start.value.trim() ? 'end' : 'start';
   const setActive = w => {
@@ -2296,11 +2298,11 @@ function wireTrimEditor(sh, f, clip, startSec) {
     const [w, d] = b.dataset.nudge.split(':');
     const base = val(w) ?? (w === 'end' && dur ? dur : tp.getTime() || 0);
     const t = Math.min(dur || Infinity, Math.max(0, base + Number(d)));
-    setVal(w, t); setActive(w); pause(); seek(t); showHead(t); holdHead = Date.now() + 800;
+    setVal(w, t); setActive(w); seekStill(t); showHead(t); holdHead = Date.now() + 1000;
   });
   sh.querySelectorAll('[data-go]').forEach(b => b.onclick = () => {
     const t = val(b.dataset.go) ?? (b.dataset.go === 'end' ? dur : 0);
-    if (t != null) { pause(); seek(t); showHead(t); holdHead = Date.now() + 800; }
+    if (t != null) { seekStill(t); showHead(t); holdHead = Date.now() + 1000; }
   });
   sh.querySelector('#trim-preview').onclick = () => {
     const s = val('start') ?? 0, e = val('end');
@@ -2316,7 +2318,7 @@ function wireTrimEditor(sh, f, clip, startSec) {
     if (active === 'end') t = Math.max(t, (val('start') ?? 0) + 0.5);
     t = Math.min(Math.max(0, t), dur);
     setVal(active, t); showHead(t);
-    if (final || Date.now() - lastSeek > 250) { lastSeek = Date.now(); seek(t); }
+    if (final) seekStill(t); else if (Date.now() - lastSeek > 250) { lastSeek = Date.now(); seek(t); pause(); }
   };
   bar.addEventListener('pointerdown', ev => {
     if (!dur) return;
