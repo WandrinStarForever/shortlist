@@ -2251,7 +2251,14 @@ function wireTrimEditor(sh, f, clip, startSec) {
   const nowEl = sh.querySelector('#trim-now'), durEl = sh.querySelector('#trim-dur');
   if (S.player) try { S.player.pause(); } catch {}
   let dur = clip.duration_sec || 0, stopAt = null, dragging = false, holdHead = 0, lastSeek = 0, stillUntil = 0, lastT = null;
-  const tp = mountPlayer(box, clip, { start: parseTime(f.start.value) ?? startSec ?? 0, onDuration: d => { dur = d; draw(); }, onPlaying: () => { if (Date.now() < stillUntil) { stillUntil = 0; pause(); } } });
+  const tp = mountPlayer(box, clip, { start: parseTime(f.start.value) ?? startSec ?? 0, onDuration: d => { dur = d; draw(); }, onPlaying: () => {
+    if (primed === 'starting') { primed = true; pause(); try { tp.setMuted(false); } catch {} seek(primeAt); return; }
+    if (Date.now() < stillUntil) { stillUntil = 0; pause(); }
+  } });
+  // A YouTube video that hasn't played yet starts playing whenever you seek it. Start it muted for a moment and
+  // pause it, so the timeline can then move through it while it stays still.
+  let primed = clip.platform === 'youtube' ? false : true;
+  const primeAt = parseTime(f.start.value) ?? startSec ?? 0;
   const r1 = x => Math.max(0, Math.round(x * 10) / 10);
   const val = w => parseTime(f[w].value);
   const setVal = (w, t) => { f[w].value = fmtTime(r1(t)); f[w].dispatchEvent(new Event('input', { bubbles: true })); draw(); };
@@ -2283,6 +2290,7 @@ function wireTrimEditor(sh, f, clip, startSec) {
   const timer = setInterval(() => {
     if (!document.body.contains(box)) { clearInterval(timer); try { tp.destroy(); } catch {} return; }
     if (!dur && clip.duration_sec) { dur = clip.duration_sec; draw(); }
+    if (primed === false && tp.getTime() != null) { primed = 'starting'; try { tp.setMuted(true); tp.play(); } catch {} }
     if (dragging || Date.now() < holdHead) return;
     const t = tp.getTime();
     if (t == null) return;
