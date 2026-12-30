@@ -1,9 +1,9 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
-import { findUrl, parseLink, parseTime, fmtTime, mountPlayer as mountRaw } from './players.js';
-import { prepareVideo, makeThumbnail, takeShared } from './media.js';
-import * as OFF from './offline.js';
-import * as HEALTH from './native.js';
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js?v=74';
+import { findUrl, parseLink, parseTime, fmtTime, mountPlayer as mountRaw } from './players.js?v=74';
+import { prepareVideo, makeThumbnail, takeShared } from './media.js?v=74';
+import * as OFF from './offline.js?v=74';
+import * as HEALTH from './native.js?v=74';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
