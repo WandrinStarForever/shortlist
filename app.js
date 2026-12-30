@@ -252,18 +252,18 @@ async function loadAll() {
     if (!snap) throw e;
     await readQueue();
     Object.assign(S, { cats: snap.cats, clips: snap.clips, exercises: snap.exercises, workouts: snap.workouts,
-      items: snap.items, schedule: snap.schedule, folders: snap.folders, logs: snap.logs, members: snap.members || [], favs: new Set(snap.favs || []), favClips: new Set(snap.favClips || []), sessions: snap.sessions || [], loaded: true, offline: true });
+      items: snap.items, schedule: snap.schedule, folders: snap.folders, logs: snap.logs, members: snap.members || [], household: snap.household || null, favs: new Set(snap.favs || []), favClips: new Set(snap.favClips || []), sessions: snap.sessions || [], loaded: true, offline: true });
     mergeQueued();
   }
   updateOfflineBar();
 }
 function snapshot() {
   const { cats, clips, exercises, workouts, items, schedule, folders, logs, members } = S;
-  OFF.saveSnapshot({ cats, clips, exercises, workouts, items, schedule, folders, logs, members, favs: [...(S.favs || [])], favClips: [...(S.favClips || [])], sessions: (S.sessions || []).slice(0, 200) });
+  OFF.saveSnapshot({ cats, clips, exercises, workouts, items, schedule, folders, logs, members, household: S.household, favs: [...(S.favs || [])], favClips: [...(S.favClips || [])], sessions: (S.sessions || []).slice(0, 200) });
 }
 async function loadOnline() {
   await flushQueue();
-  const [cats, clips, exercises, workouts, items, schedule, folders, logs, exClips, admin, members, favs, favClips, sessions] = await Promise.all([
+  const [cats, clips, exercises, workouts, items, schedule, folders, logs, exClips, admin, members, favs, favClips, sessions, households] = await Promise.all([
     sb.from('categories').select('*').order('position'),
     sb.from('clips').select('*').order('created_at', { ascending: false }),
     sb.from('exercises').select('*').order('created_at'),
@@ -278,6 +278,7 @@ async function loadOnline() {
     sb.from('favorites').select('exercise_id'),
     sb.from('favorite_clips').select('clip_id'),
     sb.from('workout_sessions').select('*').order('ended_at', { ascending: false }).limit(1000),
+    sb.from('households').select('id,name'),
   ]);
   const err = [cats, clips, exercises, workouts, items, schedule, folders, logs].find(r => r.error);
   // Household's own videos for built-in exercises (older databases without the table just skip this).
@@ -287,6 +288,7 @@ async function loadOnline() {
   }
   S.isAdmin = !admin.error && admin.data === true;
   S.members = members && !members.error ? members.data : [];
+  S.household = households && !households.error ? (households.data[0] || null) : null;
   S.favs = new Set(favs && !favs.error ? favs.data.map(r => r.exercise_id) : []);
   S.favClips = new Set(favClips && !favClips.error ? favClips.data.map(r => r.clip_id) : []);
   S.sessions = sessions && !sessions.error ? sessions.data : [];
@@ -523,11 +525,60 @@ const HOME_ICONS = {
   gear: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
 };
 
+// ---------- who's signed in ----------
+const myId = () => (S.session && S.session.user && S.session.user.id) || '';
+const myEmail = () => (S.session && S.session.user && S.session.user.email) || '';
+const myMember = () => (S.members || []).find(m => m.user_id === myId());
+const myName = () => (myMember() && myMember().display_name) || '';
+const myInitial = () => ((myName() || myEmail() || '?').trim()[0] || '?').toUpperCase();
+function householdLine() {
+  const others = (S.members || []).filter(m => m.user_id !== myId());
+  const names = others.map(m => m.display_name || 'one other person');
+  const who = !others.length ? 'just you' : 'you and ' + (names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names.slice(-1) : names[0]);
+  return `${S.household && S.household.name ? esc(S.household.name) + ' \u00b7 ' : ''}${esc(who)}`;
+}
+function accountCardHTML() {
+  return `<div class="acct-card">
+    <div class="avatar lg" aria-hidden="true">${esc(myInitial())}</div>
+    <div class="grow">
+      <div class="acct-name">${myName() ? esc(myName()) : '<span class="muted">No name yet</span>'}
+        <button type="button" class="link-btn" id="acct-edit-name">${myName() ? 'Edit' : 'Add your name'}</button></div>
+      <div class="sub">${esc(myEmail())}</div>
+      <div class="sub">Household: ${householdLine()} <button type="button" class="link-btn" id="acct-edit-hh">Rename</button></div>
+      <div class="acct-badges"><span class="plan-badge">Beta tester \u00b7 free during testing</span>${S.isAdmin ? '<span class="plan-badge admin">Admin</span>' : ''}</div>
+    </div></div>`;
+}
+function nameSheet(kind) {
+  const isHH = kind === 'household';
+  const cur = isHH ? (S.household && S.household.name) || '' : myName();
+  openSheet(`<h3>${isHH ? 'Household name' : 'Your name'}</h3>
+    <p class="small muted" style="margin-top:-4px">${isHH ? 'Everyone in your household sees this name.' : 'Shown to people in your household, for example \u201cby ' + esc(cur || 'Carole') + '\u201d on routines you make.'}</p>
+    <form class="stack" id="name-form">
+      <input class="input" name="n" maxlength="40" value="${esc(cur)}" placeholder="${isHH ? 'e.g. The Smiths' : 'First name'}" required>
+      <div class="error" id="name-err" hidden></div>
+      <button class="btn block" type="submit">Save</button>
+    </form>`, sh => {
+    const f = sh.querySelector('#name-form'), inp = f.elements.n; inp.focus(); inp.select();
+    f.onsubmit = async e => {
+      e.preventDefault();
+      const v = inp.value.trim(); if (!v) return;
+      const btn = f.querySelector('[type=submit]'); btn.disabled = true;
+      const { error } = await sb.rpc(isHH ? 'set_my_household_name' : 'set_my_display_name', { new_name: v });
+      btn.disabled = false;
+      if (error) { const er = sh.querySelector('#name-err'); er.textContent = /function|schema cache/i.test(error.message) ? 'This can\u2019t be saved yet: the database needs a small update (supabase/account_names.sql).' : error.message; er.hidden = false; return; }
+      if (isHH) { if (S.household) S.household.name = v; else S.household = { name: v }; }
+      else { const m = myMember(); if (m) m.display_name = v; }
+      closeSheet(); toast('Saved'); route(); settingsSheet();
+    };
+  });
+}
+
 function renderHome() {
   const hour = new Date().getHours();
   const hello = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
-  setTitle(hello, `<button class="icon-btn" id="settings" aria-label="Settings">${HOME_ICONS.gear}</button>`);
+  setTitle(hello, `<button class="avatar" id="me-btn" title="${esc(myName() ? myName() + ' \u00b7 ' + myEmail() : myEmail())}" aria-label="Account: ${esc(myEmail())}">${esc(myInitial())}</button><button class="icon-btn" id="settings" aria-label="Settings">${HOME_ICONS.gear}</button>`);
   $('#settings').onclick = settingsSheet;
+  $('#me-btn').onclick = settingsSheet;
   const d = todayIdx();
   const resume = loadPlayState();
   const date = new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
@@ -734,6 +785,7 @@ function settingsSheet() {
   const email = (S.session && S.session.user && S.session.user.email) || '';
   openSheet(`<h3>Settings</h3>
     <div class="stack">
+      ${accountCardHTML()}
       <a class="btn secondary block" href="#help" id="open-help">How Snipset works</a>
       <div><div class="small muted" style="font-weight:700;margin-bottom:6px">Weight unit</div>
         <div class="seg"><button data-u="lb" class="${unit() === 'lb' ? 'on' : ''}">lb</button><button data-u="kg" class="${unit() === 'kg' ? 'on' : ''}">kg</button></div></div>
@@ -745,7 +797,7 @@ function settingsSheet() {
         <p class="small muted" style="margin:0 0 8px" id="gh-info">Checking\u2026</p>
         <button class="btn secondary block" id="gh-connect" hidden>Connect Google Health</button>
         <button class="btn ghost block" id="gh-settings" style="margin-top:6px" hidden>Open Health Connect</button></div>` : ''}
-      <p class="small muted" style="margin:6px 0 0">Signed in as ${esc(email)}. Your logged sets and weekly plan are private to you; your household shares its videos, exercises and routines.</p>
+      <p class="small muted" style="margin:6px 0 0">Your logged sets and weekly plan are private to you; your household shares its videos, exercises and routines.</p>
       <button class="btn secondary block" id="change-pw">Change password</button>
       <button class="btn secondary block" id="sign-out">Sign out on this device</button>
       <p class="small muted" style="margin:14px 0 0;text-align:center">Exercise animations and exercise data by <a href="https://movekit.com" target="_blank" rel="noopener">MoveKit</a> (data under CC BY 4.0).</p>
@@ -755,6 +807,8 @@ function settingsSheet() {
       sh.querySelectorAll('[data-u]').forEach(x => x.classList.toggle('on', x === b));
       toast(`Weights in ${b.dataset.u}`);
     });
+    sh.querySelector('#acct-edit-name').onclick = () => { closeSheet(); nameSheet('me'); };
+    sh.querySelector('#acct-edit-hh').onclick = () => { closeSheet(); nameSheet('household'); };
     sh.querySelector('#change-pw').onclick = () => { closeSheet(); passwordSheet('change'); };
     sh.querySelector('#sign-out').onclick = async () => { closeSheet(); await sb.auth.signOut({ scope: 'local' }); };
     if (HEALTH.isNative()) {
