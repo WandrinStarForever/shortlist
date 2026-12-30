@@ -39,7 +39,7 @@ async function resolveFile(path) {
   if (!url) toast(navigator.onLine ? 'Couldn\u2019t load the video file' : 'This video isn\u2019t saved on your phone yet');
   return url;
 }
-const mountPlayer = (el, clip, opts = {}) => mountRaw(el, clip, { controls: !isLoopClip(clip), ...opts, resolveFile, onDuration: d => noteDuration(clip, d) });
+const mountPlayer = (el, clip, opts = {}) => mountRaw(el, clip, { controls: !isLoopClip(clip), ...opts, resolveFile, onDuration: d => { noteDuration(clip, d); if (opts.onDuration) opts.onDuration(d); } });
 // Remember a video's length the first time a player reports it, so lists can show times.
 const isLoopClip = c => /^movekit\//.test(c.storage_path || '');
 function noteDuration(clip, d) {
@@ -2214,13 +2214,115 @@ function workoutFolderOptions(selected) {
 }
 const exFolderId = ex => ex.folder_id || (ex.clip_id && (byId(S.clips, ex.clip_id) || {}).folder_id) || null;
 
+// ---------- trim editor: the whole video, a timeline, and start/end controls ----------
+function trimEditorHTML(clip, startVal, endVal) {
+  const wide = clip.platform === 'youtube' ? !/\/shorts\//.test(clip.url || '') : clip.platform === 'vimeo';
+  const row = (which, label, val, ph) => `<div class="trim-row">
+      <label class="field">${label}<input class="input" name="${which}" value="${esc(val)}" placeholder="${ph}" inputmode="decimal"></label>
+      <div class="trim-btns">
+        <button type="button" class="btn secondary" data-set="${which}">Set ${which} here</button>
+        <button type="button" class="chip" data-nudge="${which}:-0.5" aria-label="${label} half a second earlier">\u2212\u00bds</button>
+        <button type="button" class="chip" data-nudge="${which}:0.5" aria-label="${label} half a second later">+\u00bds</button>
+        <button type="button" class="chip" data-go="${which}" aria-label="Jump the video to the ${which}">Go</button>
+      </div></div>`;
+  return `<div class="trim">
+    <div class="player trim-player ${wide ? 'landscape' : ''}" id="trim-player"></div>
+    <div class="trim-bar" id="trim-bar" title="Tap to jump; drag the handles to set start and end">
+      <div class="trim-track"></div><div class="trim-sel" id="trim-sel"></div><div class="trim-head" id="trim-head"></div>
+      <button type="button" class="trim-h" data-h="start" aria-label="Drag to set the start"></button>
+      <button type="button" class="trim-h" data-h="end" aria-label="Drag to set the end"></button>
+    </div>
+    <div class="trim-times"><span id="trim-now">0:00</span><span id="trim-dur"></span></div>
+    <p class="small muted" style="margin:0">Play or tap the timeline to find the move, then tap <b>Set start here</b> and <b>Set end here</b>. Fine-tune with \u2212\u00bds / +\u00bds, and check it with <b>Play my cut</b>. Leave both empty to use the whole video.</p>
+    ${row('start', 'Start', startVal, '0:00')}
+    ${row('end', 'End', endVal, 'end of video')}
+    <button type="button" class="btn secondary block" id="trim-preview">\u25B6 Play my cut</button>
+  </div>`;
+}
+function wireTrimEditor(sh, f, clip, startSec) {
+  const box = sh.querySelector('#trim-player'), bar = sh.querySelector('#trim-bar');
+  const sel = sh.querySelector('#trim-sel'), head = sh.querySelector('#trim-head');
+  const hS = bar.querySelector('[data-h=start]'), hE = bar.querySelector('[data-h=end]');
+  const nowEl = sh.querySelector('#trim-now'), durEl = sh.querySelector('#trim-dur');
+  if (S.player) try { S.player.pause(); } catch {}
+  let dur = clip.duration_sec || 0, stopAt = null;
+  const tp = mountPlayer(box, clip, { start: parseTime(f.start.value) ?? startSec ?? 0, onDuration: d => { dur = d; draw(); } });
+  const r1 = x => Math.max(0, Math.round(x * 10) / 10);
+  const val = w => parseTime(f[w].value);
+  const setVal = (w, t) => { f[w].value = fmtTime(r1(t)); f[w].dispatchEvent(new Event('input', { bubbles: true })); draw(); };
+  const seek = t => { try { tp.seekTo(r1(t)); } catch {} };
+  function draw() {
+    bar.classList.toggle('nodur', !dur);
+    durEl.textContent = dur ? fmtTime(Math.round(dur)) : '';
+    if (!dur) return;
+    const s = Math.min(val('start') ?? 0, dur), e = Math.min(val('end') ?? dur, dur);
+    const pct = x => (100 * x / dur) + '%';
+    sel.style.left = pct(s); sel.style.width = pct(Math.max(0, e - s));
+    hS.style.left = pct(s); hE.style.left = pct(e);
+  }
+  const timer = setInterval(() => {
+    if (!document.body.contains(box)) { clearInterval(timer); try { tp.destroy(); } catch {} return; }
+    if (!dur && clip.duration_sec) { dur = clip.duration_sec; draw(); }
+    const t = tp.getTime();
+    if (t == null) return;
+    nowEl.textContent = fmtTime(t);
+    if (dur) head.style.left = (100 * Math.min(t, dur) / dur) + '%';
+    if (stopAt != null && t >= stopAt) { stopAt = null; try { tp.pause(); } catch {} }
+  }, 150);
+  sh.querySelectorAll('[data-set]').forEach(b => b.onclick = () => {
+    const t = tp.getTime(); if (t == null) return toast('Play the video first, then try again');
+    setVal(b.dataset.set, t);
+  });
+  sh.querySelectorAll('[data-nudge]').forEach(b => b.onclick = () => {
+    const [w, d] = b.dataset.nudge.split(':');
+    const base = val(w) ?? (w === 'end' && dur ? dur : tp.getTime() || 0);
+    const t = Math.min(dur || Infinity, Math.max(0, base + Number(d)));
+    setVal(w, t); try { tp.pause(); } catch {} seek(t);
+  });
+  sh.querySelectorAll('[data-go]').forEach(b => b.onclick = () => {
+    const t = val(b.dataset.go) ?? (b.dataset.go === 'end' ? dur : 0);
+    if (t != null) { try { tp.pause(); } catch {} seek(t); }
+  });
+  sh.querySelector('#trim-preview').onclick = () => {
+    const s = val('start') ?? 0, e = val('end');
+    if (e != null && e <= s) return toast('End needs to be after start');
+    seek(s); stopAt = e; try { tp.play(); } catch {}
+  };
+  f.addEventListener('change', e => { if (e.target.name === 'start' || e.target.name === 'end') draw(); });
+  f.addEventListener('input', e => { if (e.target.name === 'start' || e.target.name === 'end') draw(); });
+  // Timeline: tap to jump, drag a handle to set start or end.
+  const timeAt = ev => { const r = bar.getBoundingClientRect(); return dur * Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)); };
+  let dragging = null;
+  bar.addEventListener('pointerdown', ev => {
+    if (!dur) return;
+    const h = ev.target.closest('[data-h]');
+    if (h) { dragging = h.dataset.h; bar.setPointerCapture(ev.pointerId); try { tp.pause(); } catch {} ev.preventDefault(); return; }
+    seek(timeAt(ev));
+  });
+  bar.addEventListener('pointermove', ev => {
+    if (!dragging) return;
+    let t = timeAt(ev);
+    if (dragging === 'start' && val('end') != null) t = Math.min(t, val('end') - 0.5);
+    if (dragging === 'end') t = Math.max(t, (val('start') ?? 0) + 0.5);
+    setVal(dragging, t); seek(t);
+  });
+  const endDrag = () => { dragging = null; };
+  bar.addEventListener('pointerup', endDrag); bar.addEventListener('pointercancel', endDrag);
+  draw();
+}
+
 // Edit or create an exercise. clip may be null: exercises don't need a video.
 function exerciseSheet(clip, ex, opts = {}) {
   const isNew = !ex;
   const locked = !isNew && !canEdit(ex);
   ex = ex || { name: '', start_sec: null, end_sec: null, reps: null, seconds: null, each_side: false, folder_id: opts.folderId || (clip && clip.folder_id) || null, equipment: opts.equipment || null };
   clip = clip || (ex.clip_id ? byId(S.clips, ex.clip_id) : null);
-  const canSeek = clip && S.player && S.player.canSeek && location.hash === `#clip/${clip.id}`;
+  // A video we can seek in gets its own player and timeline inside the sheet, so start and end can be set without closing it.
+  const trimmable = !!clip && !locked && !isLoopClip(clip) && (clip.platform === 'youtube' || clip.platform === 'vimeo' || !!clip.storage_path);
+  const canSeek = !trimmable && clip && S.player && S.player.canSeek && location.hash === `#clip/${clip.id}`;
+  const draftKey = ex.id || ('new:' + (clip ? clip.id : ''));
+  const draft = S.exDraft && S.exDraft.key === draftKey ? S.exDraft : null;
+  const startVal = draft ? draft.start : fmtTime(ex.start_sec), endVal = draft ? draft.end : fmtTime(ex.end_sec);
   openSheet(`<div class="sheet-head"><h3>${isNew ? (clip ? 'Cut an exercise' : 'New exercise') : locked ? esc(ex.name) : 'Edit exercise'}</h3>
     ${!isNew && ex.id ? `<button type="button" class="btn secondary fav-toggle ${isFav(ex.id) ? 'on' : ''}" id="ex-fav" aria-pressed="${isFav(ex.id)}">${STAR(isFav(ex.id))} Favorite</button>` : ''}</div>
     ${locked ? `<p class="small muted stock-note">${STOCK_BADGE} Built-in exercise. You can add your own video, log sets and use it in routines.</p>` : ''}
@@ -2231,15 +2333,15 @@ function exerciseSheet(clip, ex, opts = {}) {
         <label class="field">Muscle group<select class="input" name="folder">${workoutFolderOptions(exFolderId(ex))}</select></label>
         <label class="field">Equipment<select class="input" name="equipment">${equipmentOptions(ex.equipment)}</select></label>
       </div>
-      ${clip ? `
+      ${trimmable ? trimEditorHTML(clip, startVal, endVal) : clip ? `
       <p class="small muted" style="margin:0">Start and end of the move in the video (like 0:12). Leave both empty to use the whole video.
         ${canSeek ? 'Or pause the video at the right spot and tap \u201cNow\u201d.' : ''}</p>
       <div class="fields-2">
         <label class="field">Start
-          <div class="row"><input class="input" name="start" value="${esc(fmtTime(ex.start_sec))}" placeholder="0:00">
+          <div class="row"><input class="input" name="start" value="${esc(startVal)}" placeholder="0:00">
           ${canSeek ? '<button class="btn secondary" type="button" data-now="start">Now</button>' : ''}</div></label>
         <label class="field">End
-          <div class="row"><input class="input" name="end" value="${esc(fmtTime(ex.end_sec))}" placeholder="end">
+          <div class="row"><input class="input" name="end" value="${esc(endVal)}" placeholder="end">
           ${canSeek ? '<button class="btn secondary" type="button" data-now="end">Now</button>' : ''}</div></label>
       </div>` : ''}
       <div class="fields-2">
@@ -2262,6 +2364,8 @@ function exerciseSheet(clip, ex, opts = {}) {
       const star = view.querySelector(`[data-fav="${ex.id}"]`); if (star) { star.classList.toggle('on', on); star.textContent = STAR(on); }
     };
     const f = sh.querySelector('#ex-form');
+    if (trimmable) wireTrimEditor(sh, f, clip, ex.start_sec);
+    if (clip) f.addEventListener('input', e => { if (e.target.name === 'start' || e.target.name === 'end') S.exDraft = { key: draftKey, start: f.start.value, end: f.end.value }; });
     sh.querySelectorAll('[data-now]').forEach(b => b.onclick = () => {
       const t = S.player && S.player.getTime();
       if (t != null) f[b.dataset.now].value = fmtTime(t);
@@ -2281,6 +2385,7 @@ function exerciseSheet(clip, ex, opts = {}) {
       if (locked) return;
       const row = collect();
       if (row.start_sec != null && row.end_sec != null && row.end_sec <= row.start_sec) return toast('End needs to be after start');
+      S.exDraft = null;
       if (isNew) {
         S.exercises.push(await q(sb.from('exercises').insert({ ...row, clip_id: clip ? clip.id : null }).select().single()));
       } else {
