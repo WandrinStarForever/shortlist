@@ -595,3 +595,9 @@ body.picking .pick-bar { bottom: calc(12px + var(--safe-b)); }
 .clip-group.open .cg-list { display: grid; }
 .cg-row { padding: 8px 12px; min-height: 0; font-family: inherit; width: 100%; }
 .cg-row .title { font-size: 15px; }
+.clip-group, .cg-list, .cg-row { min-width: 0; }
+.clip-group { grid-template-columns: minmax(0, 1fr); }
+.cg-list { grid-template-columns: minmax(0, 1fr); }
+.cg-row { box-sizing: border-box; }
+.cg-row .grow { min-width: 0; }
+.cg-row .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
