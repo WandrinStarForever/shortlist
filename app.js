@@ -1263,13 +1263,29 @@ function clipRow(c, picking = false) {
   const follow = exsOf.length === 1 && isFollowAlong(exsOf[0]);
   const bits = [folder ? folder.name : c.category, c.category === 'Workout' ? (follow ? 'Follow-along workout' : n ? `${n} exercise${n === 1 ? '' : 's'}` : 'no exercises yet') : null, len ? fmtLen(len) : null, src].filter(Boolean);
   const picked = picking && S.picking.has('c:' + c.id);
-  return `<a class="item clip-row ${picked ? 'picked' : ''}" href="${picking ? '#' : `#clip/${c.id}`}" ${picking ? `data-pick="c:${c.id}"` : ''} ${c.storage_path ? `data-path="${esc(c.storage_path)}"` : ''}>
+  const cuts = clipCuts(c);
+  const open = cuts.length && openClipGroups().has(c.id);
+  const rowHTML = `<a class="item clip-row ${picked ? 'picked' : ''}" href="${picking ? '#' : `#clip/${c.id}`}" ${picking ? `data-pick="c:${c.id}"` : ''} ${c.storage_path ? `data-path="${esc(c.storage_path)}"` : ''}>
     ${picking ? `<span class="tick-box">${picked ? '\u2713' : ''}</span>` : ''}
     <div class="mini ${t ? '' : 'novid'}">${t ? `<img src="${esc(t)}" alt="" loading="lazy">` : ''}</div>
     <div class="grow"><div class="title">${esc(c.title || 'Untitled video')} ${c.is_stock ? STOCK_BADGE : ''}</div>
       <div class="sub">${esc(bits.join(' \u00b7 '))}<span class="off-badge" hidden> \u00b7 \u2713 Available offline</span></div></div>
     ${picking ? '' : clipStar(c)}</a>`;
+  if (!cuts.length) return rowHTML;
+  return `<div class="clip-group ${open ? 'open' : ''}">${rowHTML}
+    <button type="button" class="cg-toggle" data-cgt="${c.id}" aria-expanded="${!!open}"><span class="cg-caret">\u25B8</span> ${cuts.length} exercise${cuts.length === 1 ? '' : 's'} cut from this video</button>
+    <div class="cg-list">${cuts.map(x => {
+      const key = 'e:' + x.id, on = picking && S.picking.has(key);
+      return `<button type="button" class="item cg-row ${on ? 'picked' : ''}" ${picking ? `data-pick="${key}"` : `data-cgex="${x.id}"`}>
+        ${picking ? `<span class="tick-box">${on ? '\u2713' : ''}</span>` : ''}
+        <div class="grow" style="text-align:left"><div class="title">${esc(x.name)}</div>
+          <div class="sub">${esc([rangeLabel(x), exDose(x)].filter(Boolean).join(' \u00b7 '))}</div></div></button>`;
+    }).join('')}</div></div>`;
 }
+// Exercises cut from part of a video (they have a start or an end). A whole-video exercise is the video itself.
+const clipCuts = c => S.exercises.filter(x => x.clip_id === c.id && (x.start_sec != null || x.end_sec != null))
+  .sort((a, b) => (a.start_sec || 0) - (b.start_sec || 0));
+const openClipGroups = () => { try { return new Set(JSON.parse(localStorage.getItem('openClipGroups') || '[]')); } catch { return new Set(); } };
 const clipList = (clips, picking, style = '') => libMode() === 'compact'
   ? `<div class="list" ${style}>${clips.map(c => clipRow(c, picking)).join('')}</div>`
   : `<div class="grid" ${style}>${clips.map(c => clipTile(c, picking)).join('')}</div>`;
@@ -1357,6 +1373,14 @@ function renderLibrary(cat, folderId) {
     renderLibrary(cat, folderId);
     const again = $('#vid-q'); again.focus(); try { again.setSelectionRange(pos, pos); } catch {}
   };
+  view.querySelectorAll('[data-cgt]').forEach(b => b.onclick = e => {
+    e.preventDefault();
+    const g = b.closest('.clip-group'), on = !g.classList.contains('open');
+    g.classList.toggle('open', on); b.setAttribute('aria-expanded', on);
+    const set = openClipGroups(); on ? set.add(b.dataset.cgt) : set.delete(b.dataset.cgt);
+    try { localStorage.setItem('openClipGroups', JSON.stringify([...set])); } catch {}
+  });
+  view.querySelectorAll('[data-cgex]').forEach(b => b.onclick = () => { const x = byId(S.exercises, b.dataset.cgex); if (x) exerciseSheet(byId(S.clips, x.clip_id), x); });
   if (!picking) view.onclick = async e => {
     const star = e.target.closest && e.target.closest('[data-favclip]');
     if (!star) return;
@@ -1705,7 +1729,10 @@ function buildRoutineSheet() {
     if (k.startsWith('e:')) { const x = byId(S.exercises, k.slice(2)); if (x && !rows.some(r => r.ex === x)) rows.push({ ex: x }); continue; }
     const c = byId(S.clips, k.slice(2)); if (!c) continue;
     const mine = S.exercises.filter(x => x.clip_id === c.id);
-    if (mine.length) mine.forEach(x => { if (!rows.some(r => r.ex === x)) rows.push({ ex: x }); });
+    // Picking the video means the whole video when it has a whole-video exercise; its cuts are picked one by one.
+    const whole = mine.find(x => x.start_sec == null && x.end_sec == null);
+    const use = whole ? [whole] : mine;
+    if (use.length) use.forEach(x => { if (!rows.some(r => r.ex === x)) rows.push({ ex: x }); });
     else rows.push({ clip: c });
   }
   const DEF = 1;
