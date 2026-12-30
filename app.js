@@ -2217,7 +2217,9 @@ function workoutFolderOptions(selected) {
 const exFolderId = ex => ex.folder_id || (ex.clip_id && (byId(S.clips, ex.clip_id) || {}).folder_id) || null;
 
 // ---------- split a video into exercises: chapters from the description, or mark as you watch ----------
-const canSplit = clip => !!clip && !isLoopClip(clip) && (clip.platform === 'youtube' || clip.platform === 'vimeo' || !!clip.storage_path);
+// Archived Dec 30, 2026: hidden until AI imports (option 2) are tested. Set to true to bring the button back.
+const SPLIT_ENABLED = false;
+const canSplit = clip => SPLIT_ENABLED && !!clip && !isLoopClip(clip) && (clip.platform === 'youtube' || clip.platform === 'vimeo' || !!clip.storage_path);
 const TIME_RE = /(?:^|[\s(\[])((?:\d{1,2}:)?\d{1,2}:\d{2})(?=$|[\s)\]\-\u2013\u2014:.|])/;
 // "0:45 Alternating Sit Through", "Alternating Sit Through - 0:45", "1:02:10 Cool down"
 function parseChapters(text) {
