@@ -2227,13 +2227,18 @@ function trimEditorHTML(clip, startVal, endVal) {
       </div></div>`;
   return `<div class="trim">
     <div class="player trim-player ${wide ? 'landscape' : ''}" id="trim-player"></div>
-    <div class="trim-bar" id="trim-bar" title="Tap to jump; drag the handles to set start and end">
-      <div class="trim-track"></div><div class="trim-sel" id="trim-sel"></div><div class="trim-head" id="trim-head"></div>
-      <button type="button" class="trim-h" data-h="start" aria-label="Drag to set the start"></button>
-      <button type="button" class="trim-h" data-h="end" aria-label="Drag to set the end"></button>
+    <div class="trim-target" role="radiogroup" aria-label="What the timeline sets">
+      <span class="small muted">Timeline sets</span>
+      <button type="button" class="chip" data-target="start" role="radio">Start</button>
+      <button type="button" class="chip" data-target="end" role="radio">End</button>
+    </div>
+    <div class="trim-bar" id="trim-bar" aria-label="Timeline: drag to move through the video">
+      <div class="trim-track"></div><div class="trim-sel" id="trim-sel"></div>
+      <div class="trim-mark" data-mark="start"></div><div class="trim-mark" data-mark="end"></div>
+      <div class="trim-head" id="trim-head"></div>
     </div>
     <div class="trim-times"><span id="trim-now">0:00</span><span id="trim-dur"></span></div>
-    <p class="small muted" style="margin:0">Play or tap the timeline to find the move, then tap <b>Set start here</b> and <b>Set end here</b>. Fine-tune with \u2212\u00bds / +\u00bds, and check it with <b>Play my cut</b>. Leave both empty to use the whole video.</p>
+    <p class="small muted" style="margin:0">Pick <b>Start</b> or <b>End</b>, then drag along the timeline: the video follows and the highlighted time changes with it. Or play the video and tap <b>Set start here</b> / <b>Set end here</b>. Fine-tune with \u2212\u00bds / +\u00bds and check with <b>Play my cut</b>. Leave both empty to use the whole video.</p>
     ${row('start', 'Start', startVal, '0:00')}
     ${row('end', 'End', endVal, 'end of video')}
     <button type="button" class="btn secondary block" id="trim-preview">\u25B6 Play my cut</button>
@@ -2242,72 +2247,87 @@ function trimEditorHTML(clip, startVal, endVal) {
 function wireTrimEditor(sh, f, clip, startSec) {
   const box = sh.querySelector('#trim-player'), bar = sh.querySelector('#trim-bar');
   const sel = sh.querySelector('#trim-sel'), head = sh.querySelector('#trim-head');
-  const hS = bar.querySelector('[data-h=start]'), hE = bar.querySelector('[data-h=end]');
+  const mS = bar.querySelector('[data-mark=start]'), mE = bar.querySelector('[data-mark=end]');
   const nowEl = sh.querySelector('#trim-now'), durEl = sh.querySelector('#trim-dur');
   if (S.player) try { S.player.pause(); } catch {}
-  let dur = clip.duration_sec || 0, stopAt = null;
+  let dur = clip.duration_sec || 0, stopAt = null, dragging = false, holdHead = 0, lastSeek = 0;
   const tp = mountPlayer(box, clip, { start: parseTime(f.start.value) ?? startSec ?? 0, onDuration: d => { dur = d; draw(); } });
   const r1 = x => Math.max(0, Math.round(x * 10) / 10);
   const val = w => parseTime(f[w].value);
   const setVal = (w, t) => { f[w].value = fmtTime(r1(t)); f[w].dispatchEvent(new Event('input', { bubbles: true })); draw(); };
   const seek = t => { try { tp.seekTo(r1(t)); } catch {} };
+  const pause = () => { try { tp.pause(); } catch {} };
+  // Which time the timeline changes: Start until it's set, then End. Tapping a box or chip switches.
+  let active = f.start.value.trim() ? 'end' : 'start';
+  const setActive = w => {
+    active = w;
+    sh.querySelectorAll('[data-target]').forEach(c => { const on = c.dataset.target === w; c.classList.toggle('active', on); c.setAttribute('aria-checked', on); });
+    f.start.classList.toggle('trim-on', w === 'start'); f.end.classList.toggle('trim-on', w === 'end');
+  };
+  setActive(active);
+  sh.querySelectorAll('[data-target]').forEach(c => c.onclick = () => setActive(c.dataset.target));
+  f.start.addEventListener('focus', () => setActive('start'));
+  f.end.addEventListener('focus', () => setActive('end'));
+  const pct = x => (100 * x / dur) + '%';
   function draw() {
     bar.classList.toggle('nodur', !dur);
     durEl.textContent = dur ? fmtTime(Math.round(dur)) : '';
     if (!dur) return;
     const s = Math.min(val('start') ?? 0, dur), e = Math.min(val('end') ?? dur, dur);
-    const pct = x => (100 * x / dur) + '%';
     sel.style.left = pct(s); sel.style.width = pct(Math.max(0, e - s));
-    hS.style.left = pct(s); hE.style.left = pct(e);
+    mS.style.left = pct(s); mE.style.left = pct(e);
   }
+  const showHead = t => { nowEl.textContent = fmtTime(t); if (dur) head.style.left = pct(Math.min(t, dur)); };
   const timer = setInterval(() => {
     if (!document.body.contains(box)) { clearInterval(timer); try { tp.destroy(); } catch {} return; }
     if (!dur && clip.duration_sec) { dur = clip.duration_sec; draw(); }
+    if (dragging || Date.now() < holdHead) return;
     const t = tp.getTime();
     if (t == null) return;
-    nowEl.textContent = fmtTime(t);
-    if (dur) head.style.left = (100 * Math.min(t, dur) / dur) + '%';
-    if (stopAt != null && t >= stopAt) { stopAt = null; try { tp.pause(); } catch {} }
+    showHead(t);
+    if (stopAt != null && t >= stopAt) { stopAt = null; pause(); }
   }, 150);
   sh.querySelectorAll('[data-set]').forEach(b => b.onclick = () => {
     const t = tp.getTime(); if (t == null) return toast('Play the video first, then try again');
     setVal(b.dataset.set, t);
+    if (b.dataset.set === 'start') setActive('end');
   });
   sh.querySelectorAll('[data-nudge]').forEach(b => b.onclick = () => {
     const [w, d] = b.dataset.nudge.split(':');
     const base = val(w) ?? (w === 'end' && dur ? dur : tp.getTime() || 0);
     const t = Math.min(dur || Infinity, Math.max(0, base + Number(d)));
-    setVal(w, t); try { tp.pause(); } catch {} seek(t);
+    setVal(w, t); setActive(w); pause(); seek(t); showHead(t); holdHead = Date.now() + 800;
   });
   sh.querySelectorAll('[data-go]').forEach(b => b.onclick = () => {
     const t = val(b.dataset.go) ?? (b.dataset.go === 'end' ? dur : 0);
-    if (t != null) { try { tp.pause(); } catch {} seek(t); }
+    if (t != null) { pause(); seek(t); showHead(t); holdHead = Date.now() + 800; }
   });
   sh.querySelector('#trim-preview').onclick = () => {
     const s = val('start') ?? 0, e = val('end');
     if (e != null && e <= s) return toast('End needs to be after start');
     seek(s); stopAt = e; try { tp.play(); } catch {}
   };
-  f.addEventListener('change', e => { if (e.target.name === 'start' || e.target.name === 'end') draw(); });
   f.addEventListener('input', e => { if (e.target.name === 'start' || e.target.name === 'end') draw(); });
-  // Timeline: tap to jump, drag a handle to set start or end.
-  const timeAt = ev => { const r = bar.getBoundingClientRect(); return dur * Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)); };
-  let dragging = null;
+  // Timeline: tap or drag. The video follows, and so does the highlighted time (Start or End).
+  const timeAt = ev => { const r = bar.getBoundingClientRect(); return dur * Math.min(1, Math.max(0, (ev.clientX - r.left) / (r.width || 1))); };
+  const follow = (ev, final) => {
+    let t = timeAt(ev);
+    if (active === 'start' && val('end') != null) t = Math.min(t, val('end') - 0.5);
+    if (active === 'end') t = Math.max(t, (val('start') ?? 0) + 0.5);
+    t = Math.min(Math.max(0, t), dur);
+    setVal(active, t); showHead(t);
+    if (final || Date.now() - lastSeek > 250) { lastSeek = Date.now(); seek(t); }
+  };
   bar.addEventListener('pointerdown', ev => {
     if (!dur) return;
-    const h = ev.target.closest('[data-h]');
-    if (h) { dragging = h.dataset.h; bar.setPointerCapture(ev.pointerId); try { tp.pause(); } catch {} ev.preventDefault(); return; }
-    seek(timeAt(ev));
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    dragging = true; stopAt = null; pause();
+    try { bar.setPointerCapture(ev.pointerId); } catch {}
+    ev.preventDefault(); follow(ev);
   });
-  bar.addEventListener('pointermove', ev => {
-    if (!dragging) return;
-    let t = timeAt(ev);
-    if (dragging === 'start' && val('end') != null) t = Math.min(t, val('end') - 0.5);
-    if (dragging === 'end') t = Math.max(t, (val('start') ?? 0) + 0.5);
-    setVal(dragging, t); seek(t);
-  });
-  const endDrag = () => { dragging = null; };
-  bar.addEventListener('pointerup', endDrag); bar.addEventListener('pointercancel', endDrag);
+  bar.addEventListener('pointermove', ev => { if (dragging) follow(ev); });
+  const endDrag = ev => { if (!dragging) return; dragging = false; follow(ev, true); holdHead = Date.now() + 1000; };
+  bar.addEventListener('pointerup', endDrag); bar.addEventListener('pointercancel', () => { dragging = false; });
   draw();
 }
 

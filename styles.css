@@ -565,13 +565,15 @@ body.picking .pick-bar { bottom: calc(12px + var(--safe-b)); }
 .trim > * { min-width: 0; }
 .trim-player { max-height: 38vh; }
 .trim-player.landscape { max-height: none; }
-.trim-bar { position: relative; height: 34px; touch-action: none; cursor: pointer; margin: 2px 10px 0; }
+.trim-bar { position: relative; height: 34px; touch-action: none; cursor: pointer; margin: 2px 14px 0; user-select: none; -webkit-user-select: none; }
 .trim-bar.nodur { opacity: .4; pointer-events: none; }
 .trim-track { position: absolute; left: 0; right: 0; top: 14px; height: 6px; border-radius: 3px; background: var(--line); }
 .trim-sel { position: absolute; top: 12px; height: 10px; border-radius: 5px; background: var(--brand-2); opacity: .85; }
-.trim-head { position: absolute; top: 6px; width: 2px; height: 22px; margin-left: -1px; background: var(--accent-ink); border-radius: 1px; pointer-events: none; }
-.trim-h { position: absolute; top: 5px; width: 24px; height: 24px; margin-left: -12px; border-radius: 50%; border: 3px solid #fff; background: var(--brand); box-shadow: 0 1px 4px rgba(0,0,0,.3); padding: 0; cursor: grab; touch-action: none; }
-.trim-h[data-h=end] { background: var(--brand-2); }
+.trim-mark { position: absolute; top: 8px; width: 4px; height: 18px; margin-left: -2px; border-radius: 2px; background: var(--brand); pointer-events: none; }
+.trim-head { position: absolute; top: 3px; width: 28px; height: 28px; margin-left: -14px; border-radius: 50%; background: #fff; border: 3px solid var(--brand); box-shadow: 0 1px 5px rgba(0,0,0,.3); pointer-events: none; }
+.trim-target { display: flex; align-items: center; gap: 8px; }
+.trim-target .chip { padding: 6px 16px; }
+.input.trim-on { border-color: var(--brand-2); box-shadow: 0 0 0 3px rgba(27,107,100,.18); }
 .trim-times { display: flex; justify-content: space-between; font-size: 13px; color: var(--ink-2); margin: -6px 10px 0; font-variant-numeric: tabular-nums; }
 .trim-row { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 10fr); gap: 10px; align-items: end; }
 .trim-btns { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
