@@ -2050,7 +2050,8 @@ function renderClip(id) {
         </div>`).join('') || '<p class="muted">No exercises yet.</p>'}
       </div>
       <div class="stack" style="margin-top:10px">
-        <button class="btn secondary block" id="add-ex">+ Cut another exercise from this video</button>
+        ${!clipLocked && canSplit(clip) ? `<button class="btn secondary block" id="split-ex">\u2702 Split into exercises</button>` : ''}
+        <button class="btn secondary block" id="add-ex">+ Cut ${exs.length ? 'another' : 'an'} exercise from this video</button>
         ${exs.length ? '<button class="btn block" id="to-workout">Add to a workout</button>' : ''}
       </div>` : ''}
     <h2>Notes</h2>
@@ -2124,6 +2125,7 @@ function renderClip(id) {
   });
   view.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => exerciseSheet(clip, byId(S.exercises, b.dataset.edit)));
   const addEx = $('#add-ex'); if (addEx) addEx.onclick = () => exerciseSheet(clip, null);
+  const splitB = $('#split-ex'); if (splitB) splitB.onclick = () => splitSheet(clip);
   const tw = $('#to-workout'); if (tw) tw.onclick = () => addToWorkoutSheet(exs);
 }
 
@@ -2213,6 +2215,140 @@ function workoutFolderOptions(selected) {
     foldersOf('Workout').map(f => `<option value="${f.id}" ${f.id === selected ? 'selected' : ''}>${esc(f.name)}</option>`).join('');
 }
 const exFolderId = ex => ex.folder_id || (ex.clip_id && (byId(S.clips, ex.clip_id) || {}).folder_id) || null;
+
+// ---------- split a video into exercises: chapters from the description, or mark as you watch ----------
+const canSplit = clip => !!clip && !isLoopClip(clip) && (clip.platform === 'youtube' || clip.platform === 'vimeo' || !!clip.storage_path);
+const TIME_RE = /(?:^|[\s(\[])((?:\d{1,2}:)?\d{1,2}:\d{2})(?=$|[\s)\]\-\u2013\u2014:.|])/;
+// "0:45 Alternating Sit Through", "Alternating Sit Through - 0:45", "1:02:10 Cool down"
+function parseChapters(text) {
+  const out = [];
+  for (const raw of String(text || '').split(/\r?\n/)) {
+    const line = raw.trim(); if (!line) continue;
+    const m = line.match(TIME_RE); if (!m) continue;
+    const name = (line.slice(0, m.index) + ' ' + line.slice(m.index + m[0].length)).replace(/^[\s\-\u2013\u2014:.|)\]]+|[\s\-\u2013\u2014:.|(\[]+$/g, '').replace(/\s{2,}/g, ' ').trim();
+    const start = parseTime(m[1]);
+    if (start == null || !name) continue;
+    out.push({ name: name.slice(0, 80), start, ...moveDose(name) });
+  }
+  out.sort((a, b) => a.start - b.start);
+  return out.length >= 2 ? out : [];
+}
+// Reps, time and each-side from text like "(8 Reps)", "(15 - 20 Reps)", "(6 Reps/Side)", "(30 sec)", "(6 Slow Reps)".
+function moveDose(t) {
+  const r = String(t).match(/(\d+)(?:\s*[-\u2013]\s*\d+)?\s*(?:[a-z]+\s+)?(reps?|x\b|seconds?|secs?|s\b|minutes?|mins?)/i);
+  const out = { reps: null, seconds: null, each_side: /each side|\/\s*side|per side|\/\s*leg|each leg|\/\s*arm|each arm/i.test(t) };
+  if (r) { const n = Number(r[1]); if (/^(rep|x)/i.test(r[2])) out.reps = n; else if (/^min/i.test(r[2])) out.seconds = n * 60; else out.seconds = n; }
+  return out;
+}
+// Lines naming a move with a dose in brackets, e.g. "Alternating Sit Through (8 Reps)". No times.
+function parseMoves(text) {
+  const out = [];
+  for (const raw of String(text || '').split(/\r?\n/)) {
+    const line = raw.trim();
+    const m = line.match(/^(.{3,90}?)\s*[(\[]\s*(\d+[^)\]]{0,30}?(?:reps?|seconds?|secs?|minutes?|mins?|x)\b[^)\]]{0,20})[)\]]/i);
+    if (!m) continue;
+    const name = m[1].replace(/^(?:movement|exercise|move)\s*\d+\s*[:.)-]?\s*/i, '').replace(/^\d+\s*[.)]\s*/, '').trim();
+    if (!name || /^cues?\b/i.test(name)) continue;
+    out.push({ name: name.slice(0, 80), start: null, ...moveDose(m[2]) });
+  }
+  return out;
+}
+
+function splitSheet(clip) {
+  const wide = clip.platform === 'youtube' ? !/\/shorts\//.test(clip.url || '') : clip.platform === 'vimeo';
+  let items = [], finalEnd = null;
+  openSheet(`<h3>Split into exercises</h3>
+    <div class="player ${wide ? 'landscape' : ''} trim-player" id="sp-player"></div>
+    <div class="trim-times"><span id="sp-now">0:00</span><span class="small muted">${clip.duration_sec ? fmtTime(clip.duration_sec) : ''}</span></div>
+    <details class="sp-paste" id="sp-paste">
+      <summary><b>Paste the video\u2019s description</b> <span class="muted">(optional)</span></summary>
+      <p class="small muted" style="margin:6px 0">If the description has chapter times (like \u201c0:45 Sit Through\u201d), Snipset sets them for you. If it only lists the moves (like \u201cSit Through (8 Reps)\u201d), it fills in the names and reps, and you mark when each one starts.</p>
+      <textarea class="input" id="sp-text" rows="5" placeholder="Copy the description from YouTube and paste it here"></textarea>
+      <button type="button" class="btn secondary block" id="sp-read" style="margin-top:8px">Find exercises</button>
+    </details>
+    <p class="small muted" id="sp-hint" style="margin:10px 0 6px">Play the video and tap the button each time a new exercise starts.</p>
+    <div class="sp-markbar">
+      <button type="button" class="btn big block" id="sp-mark">Mark start of an exercise</button>
+      <div class="row" style="gap:8px;margin-top:6px">
+        <button type="button" class="btn secondary" id="sp-endmark" style="flex:1">Mark the end</button>
+        <button type="button" class="btn ghost" id="sp-undo" style="flex:1">Undo</button>
+      </div>
+    </div>
+    <div class="list" id="sp-list" style="margin-top:12px"></div>
+    <button type="button" class="btn block" id="sp-save" style="margin-top:12px" disabled>Save exercises</button>`, sh => {
+    const box = sh.querySelector('#sp-player');
+    if (S.player) try { S.player.pause(); } catch {}
+    const tp = mountPlayer(box, clip, { start: 0 });
+    const list = sh.querySelector('#sp-list'), markB = sh.querySelector('#sp-mark'), saveB = sh.querySelector('#sp-save');
+    const hint = sh.querySelector('#sp-hint'), nowEl = sh.querySelector('#sp-now');
+    const marks = []; // undo history: indexes of items that got a start, or 'end'
+    const nextUnmarked = () => items.findIndex(x => x.on && x.start == null);
+    const draw = () => {
+      const timed = items.filter(x => x.on && x.start != null).sort((a, b) => a.start - b.start);
+      list.innerHTML = items.map((x, i) => {
+        const nxt = timed[timed.indexOf(x) + 1];
+        const end = x.start == null ? null : nxt ? nxt.start : finalEnd;
+        return `<div class="item sp-item ${x.on ? '' : 'off'}">
+          <input type="checkbox" data-on="${i}" ${x.on ? 'checked' : ''} aria-label="Include">
+          <div class="grow"><input class="input sp-name" data-name="${i}" value="${esc(x.name)}">
+            <div class="sub">${x.start == null ? '<span class="muted">start not marked yet</span>' : `${fmtTime(x.start)}\u2013${end != null ? fmtTime(end) : 'end'}`}${x.reps ? ` \u00b7 ${x.reps} reps` : ''}${x.seconds ? ` \u00b7 ${fmtLen(x.seconds)}` : ''}${x.each_side ? ' \u00b7 each side' : ''}</div></div>
+          ${x.start != null ? `<button type="button" class="chip" data-goi="${i}" aria-label="Play from here">\u25B6</button>` : ''}
+        </div>`;
+      }).join('');
+      const ni = nextUnmarked();
+      markB.textContent = ni >= 0 ? `Mark start of \u201c${items[ni].name}\u201d` : items.length ? 'Mark start of another exercise' : 'Mark start of an exercise';
+      const n = timed.length;
+      saveB.disabled = !n; saveB.textContent = n ? `Save ${n} exercise${n === 1 ? '' : 's'}` : 'Save exercises';
+      list.querySelectorAll('[data-on]').forEach(c => c.onchange = () => { items[c.dataset.on].on = c.checked; draw(); });
+      list.querySelectorAll('[data-name]').forEach(c => c.oninput = () => { items[c.dataset.name].name = c.value; });
+      list.querySelectorAll('[data-goi]').forEach(c => c.onclick = () => { try { tp.seekTo(items[c.dataset.goi].start); tp.play(); } catch {} });
+    };
+    const timer = setInterval(() => {
+      if (!document.body.contains(box)) { clearInterval(timer); try { tp.destroy(); } catch {} return; }
+      const t = tp.getTime(); if (t != null) nowEl.textContent = fmtTime(t);
+    }, 250);
+    markB.onclick = () => {
+      const t = tp.getTime(); if (t == null) return toast('Play the video first');
+      let i = nextUnmarked();
+      if (i < 0) { items.push({ name: `Exercise ${items.length + 1}`, start: null, reps: null, seconds: null, each_side: false, on: true }); i = items.length - 1; }
+      items[i].start = Math.round(t * 10) / 10; marks.push(i); draw();
+    };
+    sh.querySelector('#sp-endmark').onclick = () => {
+      const t = tp.getTime(); if (t == null) return toast('Play the video first');
+      finalEnd = Math.round(t * 10) / 10; marks.push('end'); draw(); toast('End marked');
+    };
+    sh.querySelector('#sp-undo').onclick = () => {
+      const m = marks.pop(); if (m == null) return;
+      if (m === 'end') finalEnd = null; else { const x = items[m]; x.start = null; if (/^Exercise \d+$/.test(x.name) && m === items.length - 1) items.pop(); }
+      draw();
+    };
+    sh.querySelector('#sp-read').onclick = () => {
+      const text = sh.querySelector('#sp-text').value;
+      const ch = parseChapters(text);
+      const found = ch.length ? ch : parseMoves(text);
+      if (!found.length) return toast('No chapter times or moves found in that text');
+      items = found.map(x => ({ ...x, on: true })); marks.length = 0;
+      hint.textContent = ch.length ? `Found ${ch.length} chapters with times. Untick any you don\u2019t want (like an intro), check the names, then save.`
+        : `Found ${found.length} exercises. Play the video and tap the button when each one starts.`;
+      sh.querySelector('#sp-paste').open = false; draw();
+    };
+    saveB.onclick = async () => {
+      const timed = items.filter(x => x.on && x.start != null && x.name.trim()).sort((a, b) => a.start - b.start);
+      if (!timed.length) return;
+      saveB.disabled = true; saveB.textContent = 'Saving\u2026';
+      const rows = timed.map((x, k) => ({
+        name: x.name.trim(), clip_id: clip.id, start_sec: x.start, end_sec: timed[k + 1] ? timed[k + 1].start : finalEnd,
+        reps: x.reps, seconds: x.seconds, each_side: !!x.each_side, folder_id: clip.folder_id || null,
+      }));
+      try {
+        const made = await q(sb.from('exercises').insert(rows).select());
+        S.exercises.push(...made);
+        closeSheet(); toast(`Added ${made.length} exercise${made.length === 1 ? '' : 's'}`); route();
+      } catch { saveB.disabled = false; draw(); }
+    };
+    draw();
+  });
+}
 
 // ---------- trim editor: the whole video, a timeline, and start/end controls ----------
 function trimEditorHTML(clip, startVal, endVal) {

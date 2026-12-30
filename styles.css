@@ -579,3 +579,10 @@ body.picking .pick-bar { bottom: calc(12px + var(--safe-b)); }
 .trim-btns { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .trim-btns .btn { flex: 1 1 100%; padding: 10px; }
 .trim-btns .chip { flex: 1; text-align: center; justify-content: center; padding: 6px 4px; }
+/* split into exercises */
+.sp-paste { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin-top: 10px; }
+.sp-paste summary { cursor: pointer; }
+.sp-item { gap: 10px; align-items: center; }
+.sp-item input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--brand); flex: none; }
+.sp-item .sp-name { padding: 6px 8px; font-weight: 600; }
+.sp-item.off { opacity: .5; }
