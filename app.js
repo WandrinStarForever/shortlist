@@ -2258,7 +2258,8 @@ function wireTrimEditor(sh, f, clip, startSec) {
   const seek = t => { try { tp.seekTo(r1(t)); } catch {} };
   const pause = () => { try { tp.pause(); } catch {} };
   // YouTube starts playing when you seek a video that hasn't played yet; stay on the frame instead.
-  const seekStill = t => { seek(t); pause(); setTimeout(pause, 300); setTimeout(pause, 900); };
+  let stillUntil = 0, lastT = null;
+  const seekStill = t => { seek(t); pause(); stillUntil = Date.now() + 3000; };
   // Which time the timeline changes: Start until it's set, then End. Tapping a box or chip switches.
   let active = f.start.value.trim() ? 'end' : 'start';
   const setActive = w => {
@@ -2286,6 +2287,9 @@ function wireTrimEditor(sh, f, clip, startSec) {
     if (dragging || Date.now() < holdHead) return;
     const t = tp.getTime();
     if (t == null) return;
+    // If the video started by itself after a seek, stop it on that frame.
+    if (Date.now() < stillUntil && lastT != null && t > lastT + 0.05) pause();
+    lastT = t;
     showHead(t);
     if (stopAt != null && t >= stopAt) { stopAt = null; pause(); }
   }, 150);
@@ -2307,7 +2311,7 @@ function wireTrimEditor(sh, f, clip, startSec) {
   sh.querySelector('#trim-preview').onclick = () => {
     const s = val('start') ?? 0, e = val('end');
     if (e != null && e <= s) return toast('End needs to be after start');
-    seek(s); stopAt = e; try { tp.play(); } catch {}
+    stillUntil = 0; seek(s); stopAt = e; try { tp.play(); } catch {}
   };
   f.addEventListener('input', e => { if (e.target.name === 'start' || e.target.name === 'end') draw(); });
   // Timeline: tap or drag. The video follows, and so does the highlighted time (Start or End).
@@ -2323,7 +2327,7 @@ function wireTrimEditor(sh, f, clip, startSec) {
   bar.addEventListener('pointerdown', ev => {
     if (!dur) return;
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
-    dragging = true; stopAt = null; pause();
+    dragging = true; stopAt = null; stillUntil = Date.now() + 3000; pause();
     try { bar.setPointerCapture(ev.pointerId); } catch {}
     ev.preventDefault(); follow(ev);
   });
