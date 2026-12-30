@@ -164,7 +164,7 @@ function youtubePlayer(container, clip, opts) {
         autoplay: opts.autoplay ? 1 : 0, mute: opts.muted ? 1 : 0, controls: 1,
       },
       events: {
-        onReady: e => { if (opts.muted) e.target.mute(); if (opts.autoplay) e.target.playVideo(); tellDuration(); },
+        onReady: e => { if (opts.muted) e.target.mute(); if (opts.autoplay) e.target.playVideo(); tellDuration(); if (opts.onReady) opts.onReady(); },
         onStateChange: e => {
           if (e.data === YT.PlayerState.PLAYING) tellDuration();
           if (opts.onPlaying && e.data === YT.PlayerState.PLAYING) opts.onPlaying();

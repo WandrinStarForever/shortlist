@@ -2251,7 +2251,11 @@ function wireTrimEditor(sh, f, clip, startSec) {
   const nowEl = sh.querySelector('#trim-now'), durEl = sh.querySelector('#trim-dur');
   if (S.player) try { S.player.pause(); } catch {}
   let dur = clip.duration_sec || 0, stopAt = null, dragging = false, holdHead = 0, lastSeek = 0, stillUntil = 0, lastT = null;
-  const tp = mountPlayer(box, clip, { start: parseTime(f.start.value) ?? startSec ?? 0, onDuration: d => { dur = d; draw(); }, onPlaying: () => {
+  const tp = mountPlayer(box, clip, { start: parseTime(f.start.value) ?? startSec ?? 0, onDuration: d => { dur = d; draw(); }, onReady: () => {
+    if (primed !== false) return;
+    primed = 'starting'; try { tp.setMuted(true); tp.play(); } catch {}
+    setTimeout(() => { if (primed === 'starting') { primed = true; try { tp.setMuted(false); } catch {} } }, 5000);
+  }, onPlaying: () => {
     if (primed === 'starting') { primed = true; pause(); try { tp.setMuted(false); } catch {} seek(primeAt); return; }
     if (Date.now() < stillUntil) { stillUntil = 0; pause(); }
   } });
@@ -2290,7 +2294,6 @@ function wireTrimEditor(sh, f, clip, startSec) {
   const timer = setInterval(() => {
     if (!document.body.contains(box)) { clearInterval(timer); try { tp.destroy(); } catch {} return; }
     if (!dur && clip.duration_sec) { dur = clip.duration_sec; draw(); }
-    if (primed === false && tp.getTime() != null) { primed = 'starting'; try { tp.setMuted(true); tp.play(); } catch {} }
     if (dragging || Date.now() < holdHead) return;
     const t = tp.getTime();
     if (t == null) return;
