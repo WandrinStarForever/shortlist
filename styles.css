@@ -601,3 +601,8 @@ body.picking .pick-bar { bottom: calc(12px + var(--safe-b)); }
 .cg-row { box-sizing: border-box; }
 .cg-row .grow { min-width: 0; }
 .cg-row .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* repeat a cut part */
+.loop-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.loop-bar[hidden] { display: none; }
+.loop-bar .chip { min-width: 40px; justify-content: center; text-align: center; padding: 5px 10px; }
+.loop-count { margin-left: 4px; }

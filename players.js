@@ -109,8 +109,18 @@ function loadFacebook() {
   return fbReady;
 }
 
+// How many times a looping part plays. loops: 0/undefined = until stopped. onLoop(done, max) after each play.
+// After the last play it stops on the first frame, ready to play the set again.
+function loopCounter(opts) {
+  let max = opts.loops || Infinity, done = 0;
+  return {
+    wrap() { done++; if (opts.onLoop) opts.onLoop(done, max); if (done < max) return true; done = 0; return false; },
+    set(n) { max = n || Infinity; done = 0; if (opts.onLoop) opts.onLoop(0, max); },
+  };
+}
+
 // ---------- mount ----------
-// opts: { start, end, loop, autoplay, muted }
+// opts: { start, end, loop, loops, onLoop, autoplay, muted }
 export function mountPlayer(container, clip, opts = {}) {
   container.innerHTML = '';
   container.classList.toggle('landscape', clip.platform === 'youtube' && !isVertical(clip));
@@ -146,8 +156,11 @@ function youtubePlayer(container, clip, opts) {
     play: () => player && player.playVideo && player.playVideo(),
     pause: () => player && player.pauseVideo && player.pauseVideo(),
     setMuted: m => player && (m ? player.mute() : player.unMute()),
+    setLoops: n => lc.set(n),
     destroy: () => { destroyed = true; clearInterval(timer); try { player && player.destroy(); } catch {} },
   };
+  const lc = loopCounter(opts);
+  const again = () => { if (lc.wrap()) { player.seekTo(start, true); player.playVideo(); } else { player.pauseVideo(); player.seekTo(start, true); } };
   // Report the video's length once (YouTube knows it after the player is ready).
   let told = false;
   const tellDuration = () => {
@@ -168,14 +181,14 @@ function youtubePlayer(container, clip, opts) {
         onStateChange: e => {
           if (e.data === YT.PlayerState.PLAYING) tellDuration();
           if (opts.onPlaying && e.data === YT.PlayerState.PLAYING) opts.onPlaying();
-          if (e.data === YT.PlayerState.ENDED && opts.loop) { player.seekTo(start, true); player.playVideo(); }
+          if (e.data === YT.PlayerState.ENDED && opts.loop) again();
         },
       },
     });
     if (opts.loop && end != null) {
       timer = setInterval(() => {
         const t = api.getTime();
-        if (t != null && t >= end) { player.seekTo(start, true); }
+        if (t != null && t >= end && player.getPlayerState() === 1) again();
       }, 200);
     }
   });
@@ -200,7 +213,7 @@ function facebookPlayer(container, clip, opts) {
     container.appendChild(openLink(clip, 'Facebook doesn\u2019t allow this reel to play inside other apps (usually because of its music).'));
   }, 7000);
 
-  let player = null, timer = null, destroyed = false, sub = null, endSub = null;
+  let player = null, timer = null, destroyed = false, sub = null, endSub = null, fbPausedAtStart = false;
   const start = opts.start ?? 0;
   const end = opts.end ?? null;
   const api = {
@@ -210,11 +223,14 @@ function facebookPlayer(container, clip, opts) {
     play: () => player && player.play(),
     pause: () => player && player.pause(),
     setMuted: m => player && (m ? player.mute() : player.unmute()),
+    setLoops: n => lc.set(n),
     destroy: () => {
       destroyed = true; clearInterval(timer); clearTimeout(fallback);
       try { sub && sub.release && sub.release(); endSub && endSub.release && endSub.release(); } catch {}
     },
   };
+  const lc = loopCounter(opts);
+  const fbAgain = () => { if (lc.wrap()) { player.seek(start); player.play(); } else { player.pause(); player.seek(start); } };
   loadFacebook().then(FB => {
     if (destroyed) return;
     const onReady = msg => {
@@ -226,12 +242,12 @@ function facebookPlayer(container, clip, opts) {
       if (start) player.seek(start);
       if (opts.autoplay) player.play();
       endSub = player.subscribe('finishedPlaying', () => {
-        if (opts.loop) { player.seek(start); player.play(); }
+        if (opts.loop) fbAgain();
       });
       if (opts.loop && end != null) {
         timer = setInterval(() => {
           const t = player.getCurrentPosition();
-          if (t >= end) player.seek(start);
+          if (t >= end && !fbPausedAtStart) fbAgain();
         }, 250);
       }
     };
@@ -258,15 +274,17 @@ function filePlayer(container, clip, opts) {
   container.appendChild(v);
   const start = opts.start ?? 0, end = opts.end ?? null;
   let destroyed = false;
+  const lc = loopCounter(opts);
+  const fileAgain = () => { if (lc.wrap()) { v.currentTime = start; v.play().catch(() => {}); } else { v.pause(); v.currentTime = start; } };
   const onTime = () => {
-    if (end != null && v.currentTime >= end) {
-      if (opts.loop) v.currentTime = start; else v.pause();
+    if (end != null && v.currentTime >= end && !v.paused) {
+      if (opts.loop) fileAgain(); else v.pause();
     }
   };
   v.addEventListener('timeupdate', onTime);
   // timeupdate fires ~4x/s; check more often for tight loops
   const timer = setInterval(onTime, 100);
-  v.addEventListener('ended', () => { if (opts.loop) { v.currentTime = start; v.play().catch(() => {}); } });
+  v.addEventListener('ended', () => { if (opts.loop) fileAgain(); });
   v.addEventListener('loadedmetadata', () => {
     // Size the box to the video so wide animations aren't letterboxed in a tall frame.
     if (v.videoWidth && v.videoHeight) container.classList.toggle('landscape', v.videoWidth > v.videoHeight);
@@ -282,6 +300,7 @@ function filePlayer(container, clip, opts) {
     play: () => v.play().catch(() => {}),
     pause: () => v.pause(),
     setMuted: m => { v.muted = m; },
+    setLoops: n => lc.set(n),
     destroy: () => { destroyed = true; clearInterval(timer); v.pause(); v.removeAttribute('src'); v.load(); },
   };
 }
@@ -296,7 +315,7 @@ function iframePlayer(container, src, clip, msg) {
     f.allowFullscreen = true;
     container.appendChild(f);
   }
-  return { canSeek: false, getTime: () => null, seekTo() {}, play() {}, pause() {}, setMuted() {}, destroy() {} };
+  return { canSeek: false, getTime: () => null, seekTo() {}, play() {}, pause() {}, setMuted() {}, setLoops() {}, destroy() {} };
 }
 
 // On Android, a facebook.com link opens the Facebook app, whose Back button often

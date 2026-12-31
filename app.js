@@ -1,9 +1,9 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js?v=74';
-import { findUrl, parseLink, parseTime, fmtTime, mountPlayer as mountRaw } from './players.js?v=74';
-import { prepareVideo, makeThumbnail, takeShared } from './media.js?v=74';
-import * as OFF from './offline.js?v=74';
-import * as HEALTH from './native.js?v=74';
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js?v=75';
+import { findUrl, parseLink, parseTime, fmtTime, mountPlayer as mountRaw } from './players.js?v=75';
+import { prepareVideo, makeThumbnail, takeShared } from './media.js?v=75';
+import * as OFF from './offline.js?v=75';
+import * as HEALTH from './native.js?v=75';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
@@ -2054,6 +2054,7 @@ function renderClip(id) {
   const clipLocked = !canEdit(clip);
   view.innerHTML = `
     <div class="player ${clip.platform === 'youtube' && !/\/shorts\//.test(clip.url) ? 'landscape' : ''}" id="player"></div>
+    <div class="loop-bar" id="loop-bar" hidden></div>
     <div class="row spread" style="margin-top:10px">
       <span class="muted small">${esc(clip.category)} · ${clip.storage_path ? 'Your video file' : esc(PLATFORM_LABEL[clip.platform] || clip.platform)}</span>
       <span class="muted small" id="now"></span>
@@ -2147,7 +2148,8 @@ function renderClip(id) {
   view.querySelectorAll('[data-preview]').forEach(b => b.onclick = () => {
     const ex = byId(S.exercises, b.dataset.preview);
     stopPlayer();
-    S.player = mountPlayer($('#player'), clip, { start: ex.start_sec ?? 0, end: ex.end_sec, loop: true, autoplay: true, muted: false });
+    S.player = mountPlayer($('#player'), clip, { start: ex.start_sec ?? 0, end: ex.end_sec, loop: true, autoplay: true, muted: false, ...loopOpts() });
+    const lb = $('#loop-bar'); if (isPart(ex)) wireLoopBar(lb); else lb.hidden = true;
     $('#player').scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
   view.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => exerciseSheet(clip, byId(S.exercises, b.dataset.edit)));
@@ -2242,6 +2244,31 @@ function workoutFolderOptions(selected) {
     foldersOf('Workout').map(f => `<option value="${f.id}" ${f.id === selected ? 'selected' : ''}>${esc(f.name)}</option>`).join('');
 }
 const exFolderId = ex => ex.folder_id || (ex.clip_id && (byId(S.clips, ex.clip_id) || {}).folder_id) || null;
+
+// ---------- repeat a cut part: until stopped, or a set number of times ----------
+const LOOP_CHOICES = [0, 1, 2, 3, 5];
+const curLoops = () => { const n = Number(localStorage.getItem('loops') || 0); return LOOP_CHOICES.includes(n) ? n : 0; };
+const isPart = ex => !!ex && (ex.start_sec != null || ex.end_sec != null);
+function loopBarHTML() {
+  const n = curLoops();
+  return `<span class="small muted">\u{1F501} Repeat</span>
+    ${LOOP_CHOICES.map(k => `<button type="button" class="chip small-chip ${k === n ? 'active' : ''}" data-loops="${k}" aria-pressed="${k === n}">${k ? k + '\u00d7' : '\u221e'}</button>`).join('')}
+    <span class="small muted loop-count" id="loop-count"></span>`;
+}
+function showLoopCount(done, max) {
+  const el = $('#loop-count'); if (!el) return;
+  el.textContent = max === Infinity ? (done ? `played ${done + 1}\u00d7` : '') : done ? `${done} of ${max} done` : '';
+}
+function wireLoopBar(bar) {
+  bar.innerHTML = loopBarHTML(); bar.hidden = false;
+  bar.querySelectorAll('[data-loops]').forEach(b => b.onclick = () => {
+    try { localStorage.setItem('loops', b.dataset.loops); } catch {}
+    bar.querySelectorAll('[data-loops]').forEach(c => { const on = c === b; c.classList.toggle('active', on); c.setAttribute('aria-pressed', on); });
+    if (S.player && S.player.setLoops) S.player.setLoops(Number(b.dataset.loops));
+    if (S.player && S.player.play) S.player.play();
+  });
+}
+const loopOpts = () => ({ loops: curLoops(), onLoop: showLoopCount });
 
 // ---------- split a video into exercises: chapters from the description, or mark as you watch ----------
 // Archived Dec 30, 2026: hidden until AI imports (option 2) are tested. Set to true to bring the button back.
@@ -3061,6 +3088,7 @@ async function renderPlay(id) {
     <div class="play-wrap">
       <div class="progress"><i id="prog"></i></div>
       <div class="player" id="player"></div>
+      <div class="loop-bar" id="loop-bar" hidden></div>
       <div class="play-meta"><div class="ex-name" id="ex-name"></div><div class="ex-sub" id="ex-sub"></div></div>
       <div class="big-num" id="big"></div>
       <form class="logrow" id="logrow" onsubmit="return false"></form>
@@ -3144,7 +3172,8 @@ async function renderPlay(id) {
       if (!clip) {
         box.innerHTML = `<div class="novideo-card"><div class="nv-name">${esc(st.ex.name)}</div>
           ${st.ex.notes ? `<div class="nv-notes">${esc(st.ex.notes)}</div>` : '<div class="nv-notes">No video for this one. Add one any time from the exercise list.</div>'}</div>`;
-      } else S.player = mountPlayer(box, clip, { start: st.ex.start_sec ?? 0, end: st.ex.end_sec, loop: true, autoplay: true, muted: P.muted, noEmbed: clip.platform === 'facebook' });
+      } else S.player = mountPlayer(box, clip, { start: st.ex.start_sec ?? 0, end: st.ex.end_sec, loop: true, autoplay: true, muted: P.muted, noEmbed: clip.platform === 'facebook', ...loopOpts() });
+      const lb = $('#loop-bar'); if (clip && isPart(st.ex) && !isLoopClip(clip)) wireLoopBar(lb); else lb.hidden = true;
     }
     els.name.textContent = st.ex.name;
     drawLogRow(st);
