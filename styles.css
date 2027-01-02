@@ -626,7 +626,7 @@ body.picking .pick-bar { bottom: calc(12px + var(--safe-b)); }
 .use-card .list .item { background: var(--bg); }
 /* routine builder: the three kinds of content */
 .pick-src { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
-.pick-src-btn { display: grid; justify-items: center; gap: 4px; padding: 10px 4px; border-radius: 12px; border: 1.5px solid var(--line); background: var(--surface); color: var(--ink-2); font: 700 12.5px/1.2 inherit; font-family: inherit; text-align: center; cursor: pointer; }
+.pick-src-btn { display: grid; justify-items: center; gap: 4px; padding: 10px 4px; border-radius: 12px; border: 1.5px solid var(--line); background: var(--surface); color: var(--ink-2); font-weight: 700; font-size: 12.5px; line-height: 1.2; font-family: inherit; text-align: center; cursor: pointer; }
 .pick-src-btn svg { width: 22px; height: 22px; }
 .pick-src-btn.on { border-color: var(--brand); background: #dcecea; color: var(--brand); }
 .pick-src-btn.ps-builtin.on { border-color: var(--accent-ink); background: #fdf0d2; color: var(--accent-ink); }

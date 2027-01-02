@@ -1,9 +1,9 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js?v=77';
-import { findUrl, parseLink, parseTime, fmtTime, mountPlayer as mountRaw } from './players.js?v=77';
-import { prepareVideo, makeThumbnail, takeShared } from './media.js?v=77';
-import * as OFF from './offline.js?v=77';
-import * as HEALTH from './native.js?v=77';
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js?v=78';
+import { findUrl, parseLink, parseTime, fmtTime, mountPlayer as mountRaw } from './players.js?v=78';
+import { prepareVideo, makeThumbnail, takeShared } from './media.js?v=78';
+import * as OFF from './offline.js?v=78';
+import * as HEALTH from './native.js?v=78';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
@@ -1625,7 +1625,7 @@ function renderExercises(folderId) {
     && equipMatch(x, eq) && (!favOnly || isFav(x.id)) && (!looseOnly || !inFolder(x)) && srcMatch(x));
   // With nothing chosen yet, the page is a menu: favorites, recently used, and muscle groups.
   const allList = folderId === 'all';
-  const browsing = !active && !favOnly && !looseOnly && !allList && !query;
+  const browsing = !active && !favOnly && !looseOnly && !allList && !query && srcWant !== 'mine';
   const groups = [...folders.map(f => ({ f, list: matches.filter(x => exFolderId(x) === f.id) })),
     { f: { name: looseOnly ? 'Other exercises' : 'Not in a folder', id: null }, list: matches.filter(x => !inFolder(x)) }]
     .filter(g => g.list.length);
@@ -3126,7 +3126,7 @@ function builderSteps(n) {
 }
 // Pick videos and exercises from the Library for a new routine, or (with a target)
 // to add to an existing one.
-const pickTitle = () => { const w = S.pickTarget && byId(S.workouts, S.pickTarget); return w ? `Add to ${w.name}` : 'Pick exercises'; };
+const pickTitle = () => { const w = S.pickTarget && byId(S.workouts, S.pickTarget); return w ? `Add to ${w.name}` : 'Build a routine'; };
 function startPick(day, target = null) {
   const go = () => { S.picking = new Set(); S.pickDay = day; S.pickTarget = target; S.exSrc = 'builtin'; route(); };
   if (location.hash === '#exercises') go();
