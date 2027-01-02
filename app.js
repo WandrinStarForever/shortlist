@@ -1,9 +1,9 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js?v=76';
-import { findUrl, parseLink, parseTime, fmtTime, mountPlayer as mountRaw } from './players.js?v=76';
-import { prepareVideo, makeThumbnail, takeShared } from './media.js?v=76';
-import * as OFF from './offline.js?v=76';
-import * as HEALTH from './native.js?v=76';
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js?v=77';
+import { findUrl, parseLink, parseTime, fmtTime, mountPlayer as mountRaw } from './players.js?v=77';
+import { prepareVideo, makeThumbnail, takeShared } from './media.js?v=77';
+import * as OFF from './offline.js?v=77';
+import * as HEALTH from './native.js?v=77';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
@@ -749,7 +749,13 @@ const canSplitOrCut = c => !!c && !isLoopClip(c) && c.platform !== 'facebook' ||
 // ---------- 30-second overview (placeholder for the intro video) ----------
 function introOverlay() {
   document.querySelectorAll('.intro').forEach(x => x.remove());
-  const thumb = (() => { const c = S.clips.find(x => x.is_stock && isLoopClip(x) && thumbFor(x)); return c ? thumbFor(c) : ''; })();
+  // A built-in animation for the "press Start" scene: a side plank if there is one.
+  const demo = (() => {
+    const has = x => { const c = x.clip_id && byId(S.clips, x.clip_id); return c && isLoopClip(c) && thumbFor(c) ? { name: x.name, t: thumbFor(c) } : null; };
+    const stock = S.exercises.filter(x => x.is_stock);
+    return stock.filter(x => /side plank/i.test(x.name)).map(has).find(Boolean) || stock.filter(x => /plank|squat/i.test(x.name)).map(has).find(Boolean) || { name: 'Side plank', t: '' };
+  })();
+  const thumb = demo.t;
   const scenes = [
     { say: 'Great workouts are everywhere.', html: `<div class="in-tiles">${['Yoga flow', 'Dumbbells', 'HIIT', 'Mobility'].map((t, i) => `<div class="in-tile t${i}"><span>${ICON.play}</span><b>${t}</b></div>`).join('')}</div>` },
     { say: 'Snipset keeps the ones you love in one library.', html: `<div class="in-lib"><div class="in-lib-h">Your library</div>${['Yoga flow', 'Dumbbell workout', 'Mobility'].map((t, i) => `<div class="in-row r${i}">${SRC.video.icon}<span>${t}</span></div>`).join('')}</div>` },
@@ -762,7 +768,7 @@ function introOverlay() {
         <div class="in-row r1">${srcTag('builtin', true)}<span>Side plank</span><i>\u2713</i></div>
         <div class="in-row r2">${srcTag('clip', true)}<span>Hip rotation</span><i>\u2713</i></div></div>` },
     { say: 'Press Start, follow along, and track your progress.', html: `<div class="in-play">${thumb ? `<img src="${esc(thumb)}" alt="">` : `<div class="in-noimg">${SRC.builtin.icon}</div>`}
-        <b>Side plank</b><div class="in-timer" id="in-timer">00:30</div><small>Exercise 2 of 3</small></div>` },
+        <b>${esc(demo.name)}</b><div class="in-timer" id="in-timer">00:30</div><small>Exercise 2 of 3</small></div>` },
     { say: '', html: `<div class="in-end"><div class="in-logo">Snipset</div><div class="in-tag">Your inspiration. Your workout.</div><small>Save it. Shape it. Do it.</small></div>` },
   ];
   const el = document.createElement('div');

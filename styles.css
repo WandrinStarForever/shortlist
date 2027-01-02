@@ -707,3 +707,5 @@ body.picking .pick-bar { bottom: calc(12px + var(--safe-b)); }
 .help-tabs span { color: var(--ink-2); }
 .help-more summary { cursor: pointer; }
 .help-more h3 { margin: 14px 0 4px; font-size: 16px; }
+.wel-title, .help-hero h2 { text-transform: none; letter-spacing: 0; }
+.help-hero h2 { font-size: 20px; color: var(--ink); margin-bottom: 2px; }
