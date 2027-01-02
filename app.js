@@ -1,9 +1,9 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js?v=79';
-import { findUrl, parseLink, parseTime, fmtTime, mountPlayer as mountRaw } from './players.js?v=79';
-import { prepareVideo, makeThumbnail, takeShared } from './media.js?v=79';
-import * as OFF from './offline.js?v=79';
-import * as HEALTH from './native.js?v=79';
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js?v=80';
+import { findUrl, parseLink, parseTime, fmtTime, mountPlayer as mountRaw } from './players.js?v=80';
+import { prepareVideo, makeThumbnail, takeShared } from './media.js?v=80';
+import * as OFF from './offline.js?v=80';
+import * as HEALTH from './native.js?v=80';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
@@ -690,7 +690,7 @@ const gsBaseKey = () => 'gsBase:' + ((S.session && S.session.user && S.session.u
 function gsBaseline() { try { return JSON.parse(localStorage.getItem(gsBaseKey()) || 'null'); } catch { return null; } }
 function restartGetStarted() {
   const base = { t: Date.now(), clips: myClips().map(c => c.id), workouts: S.workouts.map(w => w.id), schedule: S.schedule.map(x => x.id), exercises: S.exercises.map(x => x.id) };
-  try { localStorage.setItem(gsBaseKey(), JSON.stringify(base)); localStorage.removeItem(gsKey()); } catch {}
+  try { localStorage.setItem(gsBaseKey(), JSON.stringify(base)); localStorage.removeItem(gsKey()); localStorage.removeItem(welKey()); } catch {}
 }
 // ---------- Welcome (new people only) ----------
 // Home shows this until the person builds their own routine or closes it. Nothing here is required.
@@ -707,17 +707,36 @@ function welcomeState() {
     clip: S.exercises.some(x => !x.is_stock && srcOf(x) === 'clip' && (!b || !(b.exercises || []).includes(x.id))),
   };
 }
+// How the welcome shows: 'open' (full card), 'min' (a one-line bar to bring it back) or 'off'.
+// New people get it open; once they've built a routine it tucks itself into the bar rather than vanishing.
+// People who already had routines before ever seeing it keep their usual Home.
+const welKey = () => 'welState:' + myId();
+const welSeenKey = () => 'welSeen:' + myId();
+function welMode() {
+  let st = null, seen = false, legacyHidden = false;
+  try { st = localStorage.getItem(welKey()); seen = localStorage.getItem(welSeenKey()) === '1'; legacyHidden = localStorage.getItem(gsKey()) === '1'; } catch {}
+  if (st === 'off' || st === 'open' || st === 'min') return st;
+  if (legacyHidden) return 'off';
+  if (!welcomeState().built) return 'open';
+  return seen ? 'min' : 'off';
+}
+const setWel = m => { try { if (m) localStorage.setItem(welKey(), m); else localStorage.removeItem(welKey()); localStorage.removeItem(gsKey()); } catch {} };
 function getStartedHTML() {
-  let hidden = false; try { hidden = localStorage.getItem(gsKey()) === '1'; } catch {}
+  const mode = welMode();
+  if (mode === 'off') return '';
+  if (mode === 'min') return `<section class="wel-mini" aria-label="Welcome">
+    <button type="button" class="wel-mini-show" id="wel-show"><span class="wel-mini-ic">${SRC.video.icon}${SRC.builtin.icon}${SRC.clip.icon}</span>
+      <span class="grow"><b>Three ways to build a workout</b><small>Show the welcome</small></span></button>
+    <button class="icon-btn" id="wel-off" aria-label="Remove the welcome from Home">${ICON.x}</button></section>`;
+  try { localStorage.setItem(welSeenKey(), '1'); } catch {}
   const st = welcomeState();
-  if (hidden || st.built) return '';
   const opt = (k, ic, title, sub) => `<button type="button" class="wel-opt" data-wel="${k}">
       <span class="wel-ic src-${ic}">${SRC[ic].icon}</span>
       <span class="grow"><b>${title}</b><small>${sub}</small></span>
       <span class="wel-go">${st[k] ? '\u2713' : '\u203A'}</span></button>`;
   return `<section class="card welcome" aria-label="Welcome">
     <div class="row spread"><div class="wel-kicker">Welcome to Snipset</div>
-      <button class="icon-btn" id="gs-hide" aria-label="Close the welcome">${ICON.x}</button></div>
+      <button class="btn ghost wel-hide" id="gs-hide" aria-label="Hide the welcome">Hide \u2303</button></div>
     <h2 class="wel-title">Three ways to build your workout</h2>
     <p class="wel-lead">Use whole videos, built-in exercises, or clips of the moves you like \u2014 and mix them in one routine.</p>
     <button type="button" class="wel-intro" id="wel-intro"><span class="wel-play">${ICON.play}</span><span><b>See how Snipset works</b><small>30-second overview</small></span></button>
@@ -742,7 +761,9 @@ function wireGetStarted() {
   };
   view.querySelectorAll('[data-wel]').forEach(b => b.onclick = () => go[b.dataset.wel]());
   const wi = $('#wel-intro'); if (wi) wi.onclick = () => introOverlay();
-  const h = $('#gs-hide'); if (h) h.onclick = () => { try { localStorage.setItem(gsKey(), '1'); } catch {} renderHome(); toast('See it again any time: Settings \u2192 How Snipset works'); };
+  const h = $('#gs-hide'); if (h) h.onclick = () => { setWel('min'); renderHome(); };
+  const sw = $('#wel-show'); if (sw) sw.onclick = () => { setWel('open'); renderHome(); };
+  const off = $('#wel-off'); if (off) off.onclick = () => { setWel('off'); renderHome(); toast('Bring it back any time: Settings \u2192 See Snipset as a new user'); };
 }
 const canSplitOrCut = c => !!c && !isLoopClip(c) && c.platform !== 'facebook' || !!(c && c.storage_path);
 
@@ -847,7 +868,7 @@ function renderHelp() {
     <p class="small muted" style="text-align:center;margin-top:-6px">Nothing is deleted: the ticks come back as you do things from now on.</p>
   </div>`;
   $('#help-intro').onclick = () => introOverlay();
-  $('#gs-show').onclick = () => { try { localStorage.removeItem(gsKey()); } catch {} location.hash = '#home'; };
+  $('#gs-show').onclick = () => { setWel('open'); location.hash = '#home'; };
   $('#gs-restart').onclick = () => { restartGetStarted(); location.hash = '#home'; };
 }
 
