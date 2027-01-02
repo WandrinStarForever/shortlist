@@ -1,9 +1,9 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js?v=78';
-import { findUrl, parseLink, parseTime, fmtTime, mountPlayer as mountRaw } from './players.js?v=78';
-import { prepareVideo, makeThumbnail, takeShared } from './media.js?v=78';
-import * as OFF from './offline.js?v=78';
-import * as HEALTH from './native.js?v=78';
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js?v=79';
+import { findUrl, parseLink, parseTime, fmtTime, mountPlayer as mountRaw } from './players.js?v=79';
+import { prepareVideo, makeThumbnail, takeShared } from './media.js?v=79';
+import * as OFF from './offline.js?v=79';
+import * as HEALTH from './native.js?v=79';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
@@ -903,6 +903,7 @@ function settingsSheet() {
       ${accountCardHTML()}
       <button class="btn secondary block" id="open-intro">\u25B6 Watch the 30-second overview</button>
       <a class="btn secondary block" href="#help" id="open-help">How Snipset works</a>
+      <button class="btn secondary block" id="replay-new">See Snipset as a new user</button>
       <div><div class="small muted" style="font-weight:700;margin-bottom:6px">Weight unit</div>
         <div class="seg"><button data-u="lb" class="${unit() === 'lb' ? 'on' : ''}">lb</button><button data-u="kg" class="${unit() === 'kg' ? 'on' : ''}">kg</button></div></div>
       <div><div class="small muted" style="font-weight:700;margin-bottom:6px">Offline videos</div>
@@ -924,6 +925,7 @@ function settingsSheet() {
       toast(`Weights in ${b.dataset.u}`);
     });
     sh.querySelector('#open-intro').onclick = () => { closeSheet(); introOverlay(); };
+    sh.querySelector('#replay-new').onclick = () => { closeSheet(); restartGetStarted(); if (location.hash === '#home') renderHome(); else location.hash = '#home'; toast('Showing the welcome as a new user would see it. Your data is unchanged.'); };
     sh.querySelector('#acct-edit-name').onclick = () => { closeSheet(); nameSheet('me'); };
     sh.querySelector('#acct-edit-hh').onclick = () => { closeSheet(); nameSheet('household'); };
     sh.querySelector('#change-pw').onclick = () => { closeSheet(); passwordSheet('change'); };
