@@ -1,9 +1,9 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js?v=75';
-import { findUrl, parseLink, parseTime, fmtTime, mountPlayer as mountRaw } from './players.js?v=75';
-import { prepareVideo, makeThumbnail, takeShared } from './media.js?v=75';
-import * as OFF from './offline.js?v=75';
-import * as HEALTH from './native.js?v=75';
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js?v=76';
+import { findUrl, parseLink, parseTime, fmtTime, mountPlayer as mountRaw } from './players.js?v=76';
+import { prepareVideo, makeThumbnail, takeShared } from './media.js?v=76';
+import * as OFF from './offline.js?v=76';
+import * as HEALTH from './native.js?v=76';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
@@ -109,6 +109,21 @@ const ICON = {
   folder: '<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
   upload: '<svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg>',
 };
+
+// ---------- the three kinds of content: full videos, built-in exercises, exercise clips ----------
+const SRC = {
+  video: { label: 'Full video', short: 'Video', icon: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9.5l4.5 2.5-4.5 2.5z" fill="currentColor"/></svg>' },
+  builtin: { label: 'Built-in exercise', short: 'Built-in', icon: '<svg viewBox="0 0 24 24"><path d="M6 8v8M18 8v8M3 10v4M21 10v4M6 12h12"/></svg>' },
+  clip: { label: 'Exercise clip', short: 'Clip', icon: '<svg viewBox="0 0 24 24"><circle cx="6" cy="7" r="3"/><circle cx="6" cy="17" r="3"/><path d="M8.5 8.5L20 18M8.5 15.5L20 6"/></svg>' },
+  mine: { label: 'Your exercise', short: 'Yours', icon: '<svg viewBox="0 0 24 24"><path d="M6 8v8M18 8v8M3 10v4M21 10v4M6 12h12"/></svg>' },
+};
+// Which kind an exercise is: a whole video to follow along, a clip cut from a video, a built-in exercise, or one of yours.
+function srcOf(ex) {
+  const clip = ex && ex.clip_id && byId(S.clips, ex.clip_id);
+  if (clip && !isLoopClip(clip)) return ex.start_sec == null && ex.end_sec == null ? 'video' : 'clip';
+  return ex && ex.is_stock ? 'builtin' : 'mine';
+}
+const srcTag = (k, short) => `<span class="src src-${k}">${SRC[k].icon}${short ? SRC[k].short : SRC[k].label}</span>`;
 
 function toast(msg) {
   const t = $('#toast');
@@ -644,7 +659,7 @@ function renderHome() {
     </section>
     <div class="quick-row">
       <button type="button" class="quick" id="home-add"><span class="mt-icon">${HOME_ICONS.add}</span><span><b>Save a video</b><small>Link or file</small></span></button>
-      <button type="button" class="quick" id="home-build"><span class="mt-icon">${HOME_ICONS.routines}</span><span><b>Build a routine</b><small>Choose exercises</small></span></button>
+      <button type="button" class="quick" id="home-build"><span class="mt-icon">${HOME_ICONS.routines}</span><span><b>Build a routine</b><small>Videos, exercises, clips</small></span></button>
     </div>
     <button type="button" class="btn ghost block" id="home-log" style="margin-top:4px">${HOME_ICONS.log} Log a set for any exercise</button>
     ${recent.length ? `<div class="row spread" style="margin-top:14px"><h2 style="margin:0">Recently saved</h2><a href="#library" class="small view-all">View all</a></div>
@@ -653,7 +668,7 @@ function renderHome() {
       const len = clipTime(c), fa = n === 1 && isFollowAlong(exs[0]);
       return `<a class="item" href="#clip/${c.id}"><div class="mini ${t ? '' : 'novid'}">${t ? `<img src="${esc(t)}" alt="">` : ''}</div>
         <div class="grow"><div class="title">${esc(c.title || 'Untitled')}</div>
-        <div class="sub">${esc(c.category)}${fa ? ' \u00b7 Follow-along workout' : n ? ` \u00b7 ${n} exercise${n === 1 ? '' : 's'}` : ' \u00b7 no exercises yet'}${len ? ` \u00b7 ${fmtLen(len)}` : ''}</div></div></a>`;
+        <div class="sub">${esc(c.category)}${clipCuts(c).length ? ` \u00b7 ${clipCuts(c).length} exercise clip${clipCuts(c).length === 1 ? '' : 's'}` : fa || n ? ' \u00b7 Full video' : ''}${len && !clipCuts(c).length ? ` \u00b7 ${fmtLen(len)}` : ''}</div></div></a>`;
     }).join('')}</div>` : ''}`;
   view.querySelectorAll('.hero-again').forEach(a => a.addEventListener('click', clearPlayState));
   wireGetStarted();
@@ -674,64 +689,158 @@ const gsKey = () => 'gsHidden:' + ((S.session && S.session.user && S.session.use
 const gsBaseKey = () => 'gsBase:' + ((S.session && S.session.user && S.session.user.id) || '');
 function gsBaseline() { try { return JSON.parse(localStorage.getItem(gsBaseKey()) || 'null'); } catch { return null; } }
 function restartGetStarted() {
-  const base = { t: Date.now(), clips: myClips().map(c => c.id), workouts: S.workouts.map(w => w.id), schedule: S.schedule.map(x => x.id) };
+  const base = { t: Date.now(), clips: myClips().map(c => c.id), workouts: S.workouts.map(w => w.id), schedule: S.schedule.map(x => x.id), exercises: S.exercises.map(x => x.id) };
   try { localStorage.setItem(gsBaseKey(), JSON.stringify(base)); localStorage.removeItem(gsKey()); } catch {}
 }
-function getStartedSteps() {
+// ---------- Welcome (new people only) ----------
+// Home shows this until the person builds their own routine or closes it. Nothing here is required.
+function welcomeState() {
   const b = gsBaseline();
   const isNew = (list, id) => !b || !(b[list] || []).includes(id);
-  const after = ts => !b || new Date(ts).getTime() > b.t;
-  return [
-    { id: 'try', title: 'Try a ready-made routine', sub: 'Open Routines and tap Start on a Snipset example.',
-      done: S.logs.some(l => after(l.performed_at)) || (S.sessions || []).some(x => after(x.ended_at)), go: () => (location.hash = '#workouts') },
-    { id: 'save', title: 'Save a workout video', sub: 'Share a reel or video to Snipset, or tap + and paste its link.', done: myClips().some(c => !c.is_stock && isNew('clips', c.id)), go: () => openAddSheet() },
-    { id: 'build', title: 'Build your own routine', sub: 'Choose exercises and videos, set them up, then save.', done: S.workouts.some(w => !w.is_stock && isNew('workouts', w.id)), go: () => startPick(null) },
-    { id: 'plan', title: 'Plan your week', sub: 'Put routines on the days you want to train.', done: S.schedule.some(x => isNew('schedule', x.id)), go: () => (location.hash = '#week') },
-  ];
+  const me = myId();
+  const own = S.workouts.filter(w => !w.is_stock && isNew('workouts', w.id) && (!w.created_by || w.created_by === me));
+  const kinds = new Set(own.flatMap(w => S.items.filter(i => i.workout_id === w.id).map(i => srcOf(byId(S.exercises, i.exercise_id) || {}))));
+  return {
+    built: own.length > 0,
+    video: myClips().some(c => !c.is_stock && isNew('clips', c.id)),
+    builtin: kinds.has('builtin'),
+    clip: S.exercises.some(x => !x.is_stock && srcOf(x) === 'clip' && (!b || !(b.exercises || []).includes(x.id))),
+  };
 }
 function getStartedHTML() {
   let hidden = false; try { hidden = localStorage.getItem(gsKey()) === '1'; } catch {}
-  const steps = getStartedSteps(), done = steps.filter(x => x.done).length;
-  if (hidden || done === steps.length) return '';
-  const next = steps.find(x => !x.done);
-  return `<section class="card get-started">
-    <div class="row spread"><div><div class="gs-label">Get started \u00b7 ${done} of ${steps.length} done</div>
-      <div class="gs-bar"><i style="width:${(done / steps.length) * 100}%"></i></div></div>
-      <button class="icon-btn" id="gs-hide" aria-label="Hide getting started">${ICON.x}</button></div>
-    <ol class="gs-list">${steps.map((x, i) => `<li class="${x.done ? 'done' : ''} ${x === next ? 'next' : ''}">
-      <button class="gs-step" data-gs="${x.id}"><span class="gs-num">${x.done ? '\u2713' : i + 1}</span>
-        <span class="grow"><b>${x.title}</b>${x === next ? `<small>${x.sub}</small>` : ''}</span>${x.done ? '' : '<span class="gs-go">\u203A</span>'}</button></li>`).join('')}</ol>
-    <a class="small" href="#help">How Snipset works</a>
+  const st = welcomeState();
+  if (hidden || st.built) return '';
+  const opt = (k, ic, title, sub) => `<button type="button" class="wel-opt" data-wel="${k}">
+      <span class="wel-ic src-${ic}">${SRC[ic].icon}</span>
+      <span class="grow"><b>${title}</b><small>${sub}</small></span>
+      <span class="wel-go">${st[k] ? '\u2713' : '\u203A'}</span></button>`;
+  return `<section class="card welcome" aria-label="Welcome">
+    <div class="row spread"><div class="wel-kicker">Welcome to Snipset</div>
+      <button class="icon-btn" id="gs-hide" aria-label="Close the welcome">${ICON.x}</button></div>
+    <h2 class="wel-title">Three ways to build your workout</h2>
+    <p class="wel-lead">Use whole videos, built-in exercises, or clips of the moves you like \u2014 and mix them in one routine.</p>
+    <button type="button" class="wel-intro" id="wel-intro"><span class="wel-play">${ICON.play}</span><span><b>See how Snipset works</b><small>30-second overview</small></span></button>
+    <div class="wel-opts">
+      ${opt('video', 'video', 'Use a workout video', 'Save a video and follow it from start to finish.')}
+      ${opt('builtin', 'builtin', 'Build with exercises', 'Choose from hundreds of animated exercises.')}
+      ${opt('clip', 'clip', 'Clip moves from videos', 'Cut out the moves you like and reuse them.')}
+    </div>
+    <button type="button" class="link-btn wel-try" data-wel="try">Just want to move? Try a ready-made routine \u2192</button>
   </section>`;
 }
 function wireGetStarted() {
-  const steps = getStartedSteps();
-  view.querySelectorAll('[data-gs]').forEach(b => b.onclick = () => { const x = steps.find(s => s.id === b.dataset.gs); if (x) x.go(); });
-  const h = $('#gs-hide'); if (h) h.onclick = () => { try { localStorage.setItem(gsKey(), '1'); } catch {} renderHome(); toast('Find it again in Settings \u2192 How Snipset works'); };
+  const go = {
+    video: () => openAddSheet(),
+    builtin: () => startPick(null),
+    clip: () => {
+      const v = myClips().find(c => !c.is_stock && c.category === 'Workout' && canSplitOrCut(c));
+      if (v) { location.hash = `#clip/${v.id}`; setTimeout(() => toast('Tap \u201cCreate an exercise clip\u201d'), 400); }
+      else { toast('Save a workout video first, then clip the moves you like'); openAddSheet(); }
+    },
+    try: () => (location.hash = '#workouts'),
+  };
+  view.querySelectorAll('[data-wel]').forEach(b => b.onclick = () => go[b.dataset.wel]());
+  const wi = $('#wel-intro'); if (wi) wi.onclick = () => introOverlay();
+  const h = $('#gs-hide'); if (h) h.onclick = () => { try { localStorage.setItem(gsKey(), '1'); } catch {} renderHome(); toast('See it again any time: Settings \u2192 How Snipset works'); };
 }
+const canSplitOrCut = c => !!c && !isLoopClip(c) && c.platform !== 'facebook' || !!(c && c.storage_path);
+
+// ---------- 30-second overview (placeholder for the intro video) ----------
+function introOverlay() {
+  document.querySelectorAll('.intro').forEach(x => x.remove());
+  const thumb = (() => { const c = S.clips.find(x => x.is_stock && isLoopClip(x) && thumbFor(x)); return c ? thumbFor(c) : ''; })();
+  const scenes = [
+    { say: 'Great workouts are everywhere.', html: `<div class="in-tiles">${['Yoga flow', 'Dumbbells', 'HIIT', 'Mobility'].map((t, i) => `<div class="in-tile t${i}"><span>${ICON.play}</span><b>${t}</b></div>`).join('')}</div>` },
+    { say: 'Snipset keeps the ones you love in one library.', html: `<div class="in-lib"><div class="in-lib-h">Your library</div>${['Yoga flow', 'Dumbbell workout', 'Mobility'].map((t, i) => `<div class="in-row r${i}">${SRC.video.icon}<span>${t}</span></div>`).join('')}</div>` },
+    { say: 'Then use them three ways.', html: `<div class="in-three">
+        <div class="in-card c0"><span class="wel-ic src-video">${SRC.video.icon}</span><b>Whole video</b><small>Follow along start to finish</small></div>
+        <div class="in-card c1"><span class="wel-ic src-builtin">${SRC.builtin.icon}</span><b>Built-in exercises</b><small>Hundreds of animations</small></div>
+        <div class="in-card c2"><span class="wel-ic src-clip">${SRC.clip.icon}</span><b>Exercise clips</b><small>Just the moves you like</small></div></div>` },
+    { say: 'Mix them into a routine that\u2019s yours.', html: `<div class="in-routine"><div class="in-rt-h">My morning routine</div>
+        <div class="in-row r0">${srcTag('video', true)}<span>Standing mobility</span><i>\u2713</i></div>
+        <div class="in-row r1">${srcTag('builtin', true)}<span>Side plank</span><i>\u2713</i></div>
+        <div class="in-row r2">${srcTag('clip', true)}<span>Hip rotation</span><i>\u2713</i></div></div>` },
+    { say: 'Press Start, follow along, and track your progress.', html: `<div class="in-play">${thumb ? `<img src="${esc(thumb)}" alt="">` : `<div class="in-noimg">${SRC.builtin.icon}</div>`}
+        <b>Side plank</b><div class="in-timer" id="in-timer">00:30</div><small>Exercise 2 of 3</small></div>` },
+    { say: '', html: `<div class="in-end"><div class="in-logo">Snipset</div><div class="in-tag">Your inspiration. Your workout.</div><small>Save it. Shape it. Do it.</small></div>` },
+  ];
+  const el = document.createElement('div');
+  el.className = 'intro'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'How Snipset works');
+  el.innerHTML = `<div class="intro-top"><div class="intro-dots">${scenes.map((_, i) => `<i data-d="${i}"></i>`).join('')}</div>
+      <button class="icon-btn intro-x" aria-label="Close">${ICON.x}</button></div>
+    <div class="intro-stage">${scenes.map((x, i) => `<div class="intro-scene" data-s="${i}">${x.html}</div>`).join('')}</div>
+    <p class="intro-say" aria-live="polite"></p>
+    <div class="intro-btns"><button class="btn ghost" id="in-replay" hidden>\u21BB Replay</button><button class="btn accent" id="in-next">Next</button></div>
+    <p class="small intro-note">Placeholder for the intro video.</p>`;
+  document.body.appendChild(el);
+  const say = el.querySelector('.intro-say'), next = el.querySelector('#in-next'), replay = el.querySelector('#in-replay');
+  let i = -1, timer = null, tick = null;
+  const reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const show = n => {
+    i = n; clearTimeout(timer); clearInterval(tick);
+    el.querySelectorAll('.intro-scene').forEach(s => s.classList.toggle('on', Number(s.dataset.s) === i));
+    el.querySelectorAll('[data-d]').forEach(d => d.classList.toggle('on', Number(d.dataset.d) <= i));
+    say.textContent = scenes[i].say;
+    const last = i === scenes.length - 1;
+    next.textContent = last ? 'Get started' : 'Next'; replay.hidden = !last;
+    if (i === 4) { let t = 30; const tm = el.querySelector('#in-timer'); tick = setInterval(() => { t = Math.max(0, t - 1); if (tm) tm.textContent = `00:${String(t).padStart(2, '0')}`; }, 1000); }
+    if (!last && !reduce) timer = setTimeout(() => show(i + 1), i === 2 || i === 3 ? 6500 : 5000);
+  };
+  const close = () => { clearTimeout(timer); clearInterval(tick); el.remove(); };
+  next.onclick = () => (i === scenes.length - 1 ? close() : show(i + 1));
+  replay.onclick = () => show(0);
+  el.querySelector('.intro-x').onclick = close;
+  el.querySelector('.intro-stage').onclick = () => { if (i < scenes.length - 1) show(i + 1); };
+  show(0);
+}
+
 function renderHelp() {
   setTitle('How Snipset works');
   view.innerHTML = `<div class="stack help">
-    <p class="muted">Snipset keeps the workout videos you find online, turns them into exercises and routines, and runs them with a timer while you train.</p>
-    <div class="card"><h3>1. Save videos</h3>
+    <button type="button" class="wel-intro" id="help-intro"><span class="wel-play">${ICON.play}</span><span><b>Watch the overview</b><small>30 seconds</small></span></button>
+    <section class="card help-hero">
+      <h2 style="margin-top:0">Three ways to work out. One routine.</h2>
+      <div class="help-three">
+        <div><span class="wel-ic src-video">${SRC.video.icon}</span><b>Full videos</b><small>Save a workout video and follow it from start to finish.</small></div>
+        <div><span class="wel-ic src-builtin">${SRC.builtin.icon}</span><b>Built-in exercises</b><small>Hundreds of animated exercises, grouped by muscle.</small></div>
+        <div><span class="wel-ic src-clip">${SRC.clip.icon}</span><b>Exercise clips</b><small>Cut just the moves you like out of your videos.</small></div>
+      </div>
+      <div class="help-arrow" aria-hidden="true">\u2193</div>
+      <div class="help-routine"><div class="in-rt-h">Your routine</div>
+        <div class="in-row">${srcTag('video', true)}<span>Morning stretch</span></div>
+        <div class="in-row">${srcTag('builtin', true)}<span>Side plank</span></div>
+        <div class="in-row">${srcTag('clip', true)}<span>Alternating sit-through</span></div></div>
+    </section>
+    <section class="card help-tabs">
+      <div><b>Library</b><span>Your saved videos, and all exercises: built-in ones and your clips.</span></div>
+      <div><b>Routines</b><span>Your workouts, mixed from any of them.</span></div>
+      <div><b>Plan</b><span>Which routines you\u2019ll do on which days.</span></div>
+      <div><b>Progress</b><span>What you\u2019ve actually done.</span></div>
+    </section>
+    <details class="card help-more"><summary><b>Detailed instructions</b></summary>
+      <h3>Save videos</h3>
       <p>On Android, share a reel or video from Instagram, TikTok, YouTube or Facebook and pick <b>Snipset</b>. Or tap <b>+</b> in the Library and paste the link.</p>
-      <p class="small muted">Some reels (often ones with licensed music) only play in their own app. You can open the original from Snipset, or attach a video file you own or have permission to use.</p></div>
-    <div class="card"><h3>2. Exercises</h3>
-      <p>Library \u2192 <b>Exercises</b> has hundreds of built-in animated exercises, grouped by muscle. Tap the \u2606 to keep favorites at the top, and use <b>Filter</b> to show only the equipment you have.</p>
-      <p>From one of your videos you can cut an exercise (a start and end point), or use the whole video as a follow-along workout.</p></div>
-    <div class="card"><h3>3. Build a routine</h3>
-      <ol><li><b>Choose</b> \u2014 tap <b>Build routine</b> and select exercises and videos.</li>
+      <p class="small muted">Some reels (often ones with licensed music) only play in their own app. You can open the original from Snipset, or attach a video file you own or have permission to use.</p>
+      <h3>Use a whole video, or clip exercises from it</h3>
+      <p>Open a video. <b>Use the whole video</b> adds it to a routine to follow along. <b>Create an exercise clip</b> cuts out one move (a start and end point) to use on its own.</p>
+      <h3>Built-in exercises</h3>
+      <p>Library \u2192 <b>Exercises</b> has hundreds of animated exercises. Tap the \u2606 to keep favorites at the top, and use <b>Filter</b> to show only the equipment you have.</p>
+      <h3>Build a routine</h3>
+      <ol><li><b>Choose</b> \u2014 tap <b>Build routine</b> and pick from full videos, built-in exercises and your exercise clips.</li>
         <li><b>Set up</b> \u2014 put them in order and set sets, reps or time, and rest.</li>
         <li><b>Save</b> \u2014 name it, pick days if you like, then save or start right away.</li></ol>
-      <p class="small muted">Or start from a ready-made Snipset routine and tap <b>Copy to my routines</b> to change it.</p></div>
-    <div class="card"><h3>4. Work out</h3>
-      <p>Tap <b>Start</b>. Snipset plays each exercise with a timer and logs your sets as you go. If you stop part-way, Home lets you resume.</p></div>
-    <div class="card"><h3>5. Plan and track</h3>
-      <p><b>Plan</b> sets which routines repeat on which days. <b>Progress</b> shows your workouts, consistency and how each exercise is going.</p></div>
-    <button class="btn secondary block" id="gs-show">Show the Get started checklist on Home</button>
-    <button class="btn ghost block" id="gs-restart">Start the checklist over, as if new</button>
-    <p class="small muted" style="text-align:center;margin-top:-6px">Nothing is deleted: steps tick again as you do them from now on.</p>
+      <p class="small muted">Or start from a ready-made Snipset routine and tap <b>Copy to my routines</b> to change it.</p>
+      <h3>Work out</h3>
+      <p>Tap <b>Start</b>. Snipset plays each item with a timer and logs your sets as you go. If you stop part-way, Home lets you resume.</p>
+      <h3>Plan and track</h3>
+      <p><b>Plan</b> sets which routines repeat on which days. <b>Progress</b> shows your workouts, consistency and how each exercise is going.</p>
+    </details>
+    <button class="btn secondary block" id="gs-show">Show the welcome on Home again</button>
+    <button class="btn ghost block" id="gs-restart">Start the welcome over, as if new</button>
+    <p class="small muted" style="text-align:center;margin-top:-6px">Nothing is deleted: the ticks come back as you do things from now on.</p>
   </div>`;
+  $('#help-intro').onclick = () => introOverlay();
   $('#gs-show').onclick = () => { try { localStorage.removeItem(gsKey()); } catch {} location.hash = '#home'; };
   $('#gs-restart').onclick = () => { restartGetStarted(); location.hash = '#home'; };
 }
@@ -786,6 +895,7 @@ function settingsSheet() {
   openSheet(`<h3>Settings</h3>
     <div class="stack">
       ${accountCardHTML()}
+      <button class="btn secondary block" id="open-intro">\u25B6 Watch the 30-second overview</button>
       <a class="btn secondary block" href="#help" id="open-help">How Snipset works</a>
       <div><div class="small muted" style="font-weight:700;margin-bottom:6px">Weight unit</div>
         <div class="seg"><button data-u="lb" class="${unit() === 'lb' ? 'on' : ''}">lb</button><button data-u="kg" class="${unit() === 'kg' ? 'on' : ''}">kg</button></div></div>
@@ -807,6 +917,7 @@ function settingsSheet() {
       sh.querySelectorAll('[data-u]').forEach(x => x.classList.toggle('on', x === b));
       toast(`Weights in ${b.dataset.u}`);
     });
+    sh.querySelector('#open-intro').onclick = () => { closeSheet(); introOverlay(); };
     sh.querySelector('#acct-edit-name').onclick = () => { closeSheet(); nameSheet('me'); };
     sh.querySelector('#acct-edit-hh').onclick = () => { closeSheet(); nameSheet('household'); };
     sh.querySelector('#change-pw').onclick = () => { closeSheet(); passwordSheet('change'); };
@@ -1219,9 +1330,13 @@ function madeBy(w) {
 }
 function routineCountLabel(w) {
   const exs = S.items.filter(i => i.workout_id === w.id).map(i => byId(S.exercises, i.exercise_id)).filter(Boolean);
-  const fa = exs.filter(isFollowAlong).length, other = exs.length - fa;
-  if (fa && !other) return fa === 1 ? 'Follow-along video' : `${fa} follow-along videos`;
-  return `${other} exercise${other === 1 ? '' : 's'}${fa ? ` + ${fa} follow-along` : ''}`;
+  const n = { video: 0, clip: 0, ex: 0 };
+  exs.forEach(x => { const k = srcOf(x); if (k === 'video') n.video++; else if (k === 'clip') n.clip++; else n.ex++; });
+  const parts = [];
+  if (n.video) parts.push(`${n.video} video${n.video === 1 ? '' : 's'}`);
+  if (n.ex) parts.push(`${n.ex} exercise${n.ex === 1 ? '' : 's'}`);
+  if (n.clip) parts.push(`${n.clip} clip${n.clip === 1 ? '' : 's'}`);
+  return parts.join(' \u00b7 ') || 'Empty';
 }
 function workoutCard(w, withStart) {
   const st = workoutStats(w);
@@ -1261,7 +1376,8 @@ function clipRow(c, picking = false) {
   const len = clipTime(c);
   const exsOf = S.exercises.filter(e => e.clip_id === c.id);
   const follow = exsOf.length === 1 && isFollowAlong(exsOf[0]);
-  const bits = [folder ? folder.name : c.category, c.category === 'Workout' ? (follow ? 'Follow-along workout' : n ? `${n} exercise${n === 1 ? '' : 's'}` : 'no exercises yet') : null, len ? fmtLen(len) : null, src].filter(Boolean);
+  const nClips = clipCuts(c).length;
+  const bits = [folder ? folder.name : c.category, c.category === 'Workout' ? (nClips ? `${nClips} exercise clip${nClips === 1 ? '' : 's'}` : follow || n ? 'Full video' : null) : null, len && !nClips ? fmtLen(len) : null, src].filter(Boolean);
   const picked = picking && S.picking.has('c:' + c.id);
   const cuts = clipCuts(c);
   const open = cuts.length && openClipGroups().has(c.id);
@@ -1273,7 +1389,7 @@ function clipRow(c, picking = false) {
     ${picking ? '' : clipStar(c)}</a>`;
   if (!cuts.length) return rowHTML;
   return `<div class="clip-group ${open ? 'open' : ''}">${rowHTML}
-    <button type="button" class="cg-toggle" data-cgt="${c.id}" aria-expanded="${!!open}"><span class="cg-caret">\u25B8</span> ${cuts.length} exercise${cuts.length === 1 ? '' : 's'} cut from this video</button>
+    <button type="button" class="cg-toggle" data-cgt="${c.id}" aria-expanded="${!!open}"><span class="cg-caret">\u25B8</span> ${SRC.clip.icon} ${cuts.length === 1 ? 'Show its exercise clip' : `Show its ${cuts.length} exercise clips`}</button>
     <div class="cg-list">${cuts.map(x => {
       const key = 'e:' + x.id, on = picking && S.picking.has(key);
       return `<button type="button" class="item cg-row ${on ? 'picked' : ''}" ${picking ? `data-pick="${key}"` : `data-cgex="${x.id}"`}>
@@ -1337,7 +1453,7 @@ function renderLibrary(cat, folderId) {
   }
 
   view.innerHTML = `
-    ${libSwitch('videos')}
+    ${picking ? pickSourcesHTML('video') : libSwitch('videos')}
     <div class="row" style="margin-top:10px;gap:8px">
       <input class="input grow" id="vid-q" type="search" placeholder="Search saved videos" value="${esc(S.vidQuery || '')}" autocomplete="off">
       <button class="btn secondary ${src !== 'all' || veq ? 'on-filter' : ''}" id="vid-filter" aria-label="Filter videos">\u2630 Filter${(src !== 'all') + !!veq ? ` \u00b7 ${(src !== 'all') + !!veq}` : ''}</button>
@@ -1356,7 +1472,7 @@ function renderLibrary(cat, folderId) {
     <div class="small muted lib-count">${list.length} video${list.length === 1 ? '' : 's'}
       ${src !== 'all' ? `<button class="chip small-chip active" id="clear-src">${src === 'snipset' ? 'Snipset examples' : 'Your household'} \u2715</button>` : ''}
       ${veq ? `<button class="chip small-chip active" id="clear-veq">${esc(veq === '__mine' ? 'My equipment' : veq)} \u2715</button>` : ''}</div>
-    ${picking ? `${builderSteps(1)}<p class="muted small" style="margin:2px 2px 0">Tap videos to select them. Your selection stays while you switch categories or go to Exercises.</p>` : ''}
+    ${picking ? `${builderSteps(1)}<p class="muted small" style="margin:2px 2px 0">Tap a video to add the whole video, or open its clips to pick single exercises.</p>` : ''}
     ${body}
     ${picking ? `<div class="pick-bar"><span><b id="pick-count">${S.picking.size}</b> selected<small class="pick-hint">Next: review and set up</small></span>
       <button class="btn accent" id="pick-done" ${S.picking.size ? '' : 'disabled'}>Continue \u2192</button></div>` : ''}`;
@@ -1373,6 +1489,7 @@ function renderLibrary(cat, folderId) {
     renderLibrary(cat, folderId);
     const again = $('#vid-q'); again.focus(); try { again.setSelectionRange(pos, pos); } catch {}
   };
+  if (picking) wirePickSources();
   view.querySelectorAll('[data-cgt]').forEach(b => b.onclick = e => {
     e.preventDefault();
     const g = b.closest('.clip-group'), on = !g.classList.contains('open');
@@ -1446,6 +1563,21 @@ function videoViewSheet(hasStock, done) {
 }
 
 // Library header: switch between videos and the exercise list.
+// While building a routine: the three kinds of content, side by side, all pickable into one routine.
+function pickSourcesHTML(active) {
+  const opts = [['video', 'Full videos', 'video'], ['builtin', 'Built-in exercises', 'builtin'], ['mine', 'My exercise clips', 'clip']];
+  return `<div class="pick-src" role="tablist" aria-label="What to add">${opts.map(([k, l, ic]) =>
+    `<button type="button" role="tab" class="pick-src-btn ps-${ic} ${k === active ? 'on' : ''}" aria-selected="${k === active}" data-psrc="${k}">${SRC[ic].icon}<span>${l}</span></button>`).join('')}</div>
+    <p class="small muted" style="margin:6px 2px 0">Mix any of these in one routine. Your selection stays when you switch.</p>`;
+}
+function wirePickSources() {
+  view.querySelectorAll('[data-psrc]').forEach(b => b.onclick = () => {
+    const k = b.dataset.psrc;
+    if (k === 'video') { location.hash = '#library/Workout'; return; }
+    S.exSrc = k;
+    if (location.hash === '#exercises') route(); else location.hash = '#exercises';
+  });
+}
 function libSwitch(active) {
   return `<div class="seg lib-seg">
     <a href="#library" class="${active === 'videos' ? 'on' : ''}">Videos</a>
@@ -1481,8 +1613,10 @@ function renderExercises(folderId) {
   const query = (S.exQuery || '').toLowerCase();
   const eq = S.exEquip || '';
   const inFolder = x => folders.some(f => f.id === exFolderId(x));
+  const srcWant = picking ? (S.exSrc || 'builtin') : '';
+  const srcMatch = x => !srcWant || (srcWant === 'builtin' ? srcOf(x) === 'builtin' : ['clip', 'mine'].includes(srcOf(x)));
   const matches = S.exercises.filter(x => (!query || x.name.toLowerCase().includes(query)) && (!active || exFolderId(x) === active)
-    && equipMatch(x, eq) && (!favOnly || isFav(x.id)) && (!looseOnly || !inFolder(x)));
+    && equipMatch(x, eq) && (!favOnly || isFav(x.id)) && (!looseOnly || !inFolder(x)) && srcMatch(x));
   // With nothing chosen yet, the page is a menu: favorites, recently used, and muscle groups.
   const allList = folderId === 'all';
   const browsing = !active && !favOnly && !looseOnly && !allList && !query;
@@ -1496,7 +1630,7 @@ function renderExercises(folderId) {
       ${picking ? `<span class="tick-box">${S.picking.has(key) ? '\u2713' : ''}</span>` : ''}
       <div class="mini ${clip ? '' : 'novid'}">${t ? `<img src="${esc(t)}" alt="" loading="lazy" decoding="async">` : clip ? ICON.film : ''}</div>
       <div class="grow" style="text-align:left"><div class="title">${esc(x.name)}</div>
-        <div class="sub">${esc([x.equipment, exDose(x)].filter(Boolean).join(' \u00b7 '))}${clip ? `${x.equipment || exDose(x) ? ' \u00b7 ' : ''}\u25B6 video` : ''}</div></div>
+        <div class="sub">${srcTag(srcOf(x), true)} ${esc([srcOf(x) === 'clip' ? rangeLabel(x) : x.equipment, exDose(x)].filter(Boolean).join(' \u00b7 '))}</div></div>
       ${picking ? '' : `<span class="fav-btn ${isFav(x.id) ? 'on' : ''}" role="button" tabindex="0" data-fav="${x.id}" aria-pressed="${isFav(x.id)}" aria-label="Favorite ${esc(x.name)}">${STAR(isFav(x.id))}</span>`}
     </button>`;
   };
@@ -1520,22 +1654,24 @@ function renderExercises(folderId) {
   // a page of exercises with "Show more" (a bigger page inside one folder or a search).
   const PAGE = 40;
   view.innerHTML = `
-    ${libSwitch('exercises')}
+    ${picking ? pickSourcesHTML(S.exSrc || 'builtin') : libSwitch('exercises')}
     <div class="row" style="margin:10px 0 4px;gap:8px"><input class="input grow" id="ex-q" type="search" placeholder="Search exercises" value="${esc(S.exQuery || '')}" autocomplete="off">
       <button class="btn secondary ${eq ? 'on-filter' : ''}" id="ex-filter" aria-label="Filters">\u2630 Filter${eq ? ' \u00b7 1' : ''}</button>
       ${picking ? '' : '<button class="btn" id="new-ex" aria-label="New exercise">+ New</button>'}</div>
     ${eq || crumb ? `<div class="chips active-filters">
       ${crumb ? `<a class="chip small-chip" href="#exercises">\u2190 All groups</a><span class="crumb">${esc(crumb)}</span>` : ''}
       ${eq ? `<button class="chip small-chip active" id="clear-eq">${esc(eqLabel)} \u2715</button>` : ''}</div>` : ''}
-    ${picking ? `${builderSteps(1)}<p class="muted small" style="margin:2px 2px 0">Tap exercises to select them. Your selection stays while you search, filter or switch to Videos.</p>` : ''}
+    ${picking ? builderSteps(1) : ''}
     ${browsing ? browseHTML() : groups.map((g, gi) => `<h2>${esc(g.f.name)} <span class="muted">\u00b7 ${g.list.length}</span></h2>
       <div class="list" data-group="${gi}">${g.list.slice(0, PAGE).map(row).join('')}</div>
       ${g.list.length > PAGE ? `<button class="btn ghost block more-ex" data-more="${gi}">Show more (${g.list.length - PAGE} more)</button>` : ''}`).join('') ||
-      (favOnly && !query && !eq ? `<div class="card empty" style="margin-top:12px"><strong>No favorites yet</strong>Tap the \u2606 next to an exercise to add it here.</div>`
+      (srcWant === 'mine' && !query ? `<div class="card empty" style="margin-top:12px"><strong>No exercise clips yet</strong>Open one of your videos and tap \u201cCreate an exercise clip\u201d to cut out a move. It will show up here.</div>`
+        : favOnly && !query && !eq ? `<div class="card empty" style="margin-top:12px"><strong>No favorites yet</strong>Tap the \u2606 next to an exercise to add it here.</div>`
         : `<div class="card empty" style="margin-top:12px"><strong>No exercises found</strong>${eq ? 'Try clearing the equipment filter, or tap + New.' : 'Tap + New to add one.'}</div>`)}
     ${picking ? `<div class="pick-bar"><span><b id="pick-count">${S.picking.size}</b> selected<small class="pick-hint">Next: review and set up</small></span>
       <button class="btn accent" id="pick-done" ${S.picking.size ? '' : 'disabled'}>Continue \u2192</button></div>` : ''}`;
   $('#fab').hidden = true;
+  if (picking) wirePickSources();
   const qInput = $('#ex-q');
   qInput.oninput = () => {
     S.exQuery = qInput.value;
@@ -1741,7 +1877,7 @@ function buildRoutineSheet() {
   const preDays = new Set(S.pickDay != null ? [S.pickDay] : []);
   const rowName = r => r.ex ? r.ex.name : (r.clip.title || 'Exercise');
   const listHTML = () => rows.map((r, i) => `<div class="item br-row">
-      <div class="grow" style="flex:1;min-width:0"><div class="title">${esc(rowName(r))}</div></div>
+      <div class="grow" style="flex:1;min-width:0"><div class="title">${esc(rowName(r))}</div>${r.ex ? `<div class="sub">${srcTag(srcOf(r.ex), true)}</div>` : ''}</div>
       <label class="br-sets"><span class="small muted">Sets</span><input class="input" type="number" inputmode="numeric" min="1" value="${r.sets}" data-sets="${i}" aria-label="Sets for ${esc(rowName(r))}"></label>
       <div class="reorder">
         <button type="button" class="icon-btn" data-bmove="${i}:-1" ${i === 0 ? 'disabled' : ''} aria-label="Move up">${ICON.up}</button>
@@ -1750,7 +1886,7 @@ function buildRoutineSheet() {
   openSheet(`${builderSteps(2)}
     <h3>Review and set up</h3>
     <form class="stack" id="br">
-      <div><div class="small muted" style="font-weight:700;margin-bottom:6px">${nEx} exercise${nEx === 1 ? '' : 's'}${clips.length ? ` (${clips.length} from video${clips.length === 1 ? '' : 's'})` : ''} \u00b7 order and sets</div>
+      <div><div class="small muted" style="font-weight:700;margin-bottom:6px">${nEx} in this routine \u00b7 order and sets</div>
         <div class="list" id="br-list">${listHTML()}</div></div>
       <div class="fields-2">
         <label class="field">Sets (all)<input class="input" name="sets" type="number" inputmode="numeric" min="1" value="${DEF}"></label>
@@ -2065,23 +2201,29 @@ function renderClip(id) {
         ${ICON.upload} ${clip.storage_path ? 'Replace video file' : 'Attach a video file'}<input type="file" id="attach" accept="video/*" hidden></label>
       <span class="small muted" id="attach-status">${clip.storage_path || clip.platform === 'youtube' ? '' : 'If it won\u2019t play here, open the original, or attach a video you own or have permission to use.'}</span>
     </div>
-    ${clip.category === 'Workout' || exs.length ? `
-      <h2>Exercises from this video</h2>
-      <div class="list" id="ex-list">
-        ${exs.map(ex => `<div class="item">
-          <div class="grow">
-            <div class="title">${esc(ex.name)}</div>
-            <div class="sub">${esc(rangeLabel(ex))}${exDose(ex) ? ' · ' + esc(exDose(ex)) : ''}</div>
-          </div>
-          <button class="icon-btn" data-preview="${ex.id}" aria-label="Preview">${ICON.play}</button>
-          <button class="icon-btn" data-edit="${ex.id}" aria-label="Edit exercise">${ICON.edit}</button>
-        </div>`).join('') || '<p class="muted">No exercises yet.</p>'}
-      </div>
-      <div class="stack" style="margin-top:10px">
+    ${clip.category === 'Workout' || exs.length ? (() => {
+      const wholes = exs.filter(x => srcOf(x) === 'video'), cuts = exs.filter(x => srcOf(x) !== 'video');
+      const exRow = ex => `<div class="item">
+          <div class="grow"><div class="title">${esc(ex.name)}</div>
+            <div class="sub">${esc([ex.start_sec == null && ex.end_sec == null ? '' : rangeLabel(ex), exDose(ex)].filter(Boolean).join(' \u00b7 ') || 'Start to finish')}</div></div>
+          <button class="icon-btn" data-preview="${ex.id}" aria-label="Play ${esc(ex.name)}">${ICON.play}</button>
+          ${canEdit(ex) ? `<button class="icon-btn" data-edit="${ex.id}" aria-label="Edit ${esc(ex.name)}">${ICON.edit}</button>` : ''}
+        </div>`;
+      const len = clip.duration_sec && !isLoopClip(clip) ? fmtLen(clip.duration_sec) : '';
+      return `<h2>How would you like to use this video?</h2>
+      <section class="use-card use-video">
+        <div class="use-head"><span class="use-ic">${SRC.video.icon}</span><div><b>Use the whole video</b><small>Follow along from start to finish${len ? ' \u00b7 ' + len : ''}.</small></div></div>
+        ${wholes.length ? `<div class="list">${wholes.map(exRow).join('')}</div>` : ''}
+        <button class="btn accent block" id="use-whole">Add the full video to a routine</button>
+      </section>
+      <section class="use-card use-clips">
+        <div class="use-head"><span class="use-ic">${SRC.clip.icon}</span><div><b>Use individual exercises</b><small>Clip the moves you like and use each one on its own.</small></div></div>
+        <div class="list" id="ex-list">${cuts.map(exRow).join('') || '<p class="small muted" style="margin:0">No exercise clips yet.</p>'}</div>
         ${!clipLocked && canSplit(clip) ? `<button class="btn secondary block" id="split-ex">\u2702 Split into exercises</button>` : ''}
-        <button class="btn secondary block" id="add-ex">+ Cut ${exs.length ? 'another' : 'an'} exercise from this video</button>
-        ${exs.length ? '<button class="btn block" id="to-workout">Add to a workout</button>' : ''}
-      </div>` : ''}
+        <button class="btn secondary block" id="add-ex">+ Create ${cuts.length ? 'another' : 'an'} exercise clip</button>
+        ${cuts.length ? `<button class="btn ghost block" id="clips-to-routine">Add exercise clips to a routine</button>` : ''}
+      </section>`;
+    })() : ''}
     <h2>Notes</h2>
     <textarea class="input" id="notes" ${clipLocked ? 'readonly' : ''} placeholder="${clip.category === 'Recipes' ? 'Ingredients, oven temperature, changes you made…' : 'Anything to remember'}">${esc(clip.notes || '')}</textarea>
     ${clipLocked ? '' : `<div class="notes-bar"><span class="small muted" id="notes-status">Notes save automatically.</span>
@@ -2155,7 +2297,18 @@ function renderClip(id) {
   view.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => exerciseSheet(clip, byId(S.exercises, b.dataset.edit)));
   const addEx = $('#add-ex'); if (addEx) addEx.onclick = () => exerciseSheet(clip, null);
   const splitB = $('#split-ex'); if (splitB) splitB.onclick = () => splitSheet(clip);
-  const tw = $('#to-workout'); if (tw) tw.onclick = () => addToWorkoutSheet(exs);
+  const uw = $('#use-whole'); if (uw) uw.onclick = async () => {
+    // The whole video becomes one follow-along item; make that entry the first time.
+    let whole = exs.find(x => srcOf(x) === 'video');
+    if (!whole) {
+      try {
+        whole = await q(sb.from('exercises').insert({ name: clip.title || 'Full video', clip_id: clip.id, folder_id: clip.folder_id || null }).select().single());
+        S.exercises.push(whole); exs.push(whole);
+      } catch { return; }
+    }
+    addToWorkoutSheet([whole]);
+  };
+  const ctr = $('#clips-to-routine'); if (ctr) ctr.onclick = () => addToWorkoutSheet(exs.filter(x => srcOf(x) !== 'video'));
 }
 
 // Attach a recording or saved video to an existing clip.
@@ -2552,7 +2705,7 @@ function exerciseSheet(clip, ex, opts = {}) {
   const draftKey = ex.id || ('new:' + (clip ? clip.id : ''));
   const draft = S.exDraft && S.exDraft.key === draftKey ? S.exDraft : null;
   const startVal = draft ? draft.start : fmtTime(ex.start_sec), endVal = draft ? draft.end : fmtTime(ex.end_sec);
-  openSheet(`<div class="sheet-head"><h3>${isNew ? (clip ? 'Cut an exercise' : 'New exercise') : locked ? esc(ex.name) : 'Edit exercise'}</h3>
+  openSheet(`<div class="sheet-head"><h3>${isNew ? (clip ? 'Create an exercise clip' : 'New exercise') : locked ? esc(ex.name) : ex.id && srcOf(ex) === 'clip' ? 'Edit exercise clip' : ex.id && srcOf(ex) === 'video' ? 'Edit full video' : 'Edit exercise'}</h3>
     ${!isNew && ex.id ? `<button type="button" class="btn secondary fav-toggle ${isFav(ex.id) ? 'on' : ''}" id="ex-fav" aria-pressed="${isFav(ex.id)}">${STAR(isFav(ex.id))} Favorite</button>` : ''}</div>
     ${locked ? `<p class="small muted stock-note">${STOCK_BADGE} Built-in exercise. You can add your own video, log sets and use it in routines.</p>` : ''}
     <form class="stack ${locked ? 'locked' : ''}" id="ex-form">
@@ -2581,9 +2734,9 @@ function exerciseSheet(clip, ex, opts = {}) {
       </fieldset>
       ${!isNew && clip && location.hash !== `#clip/${clip.id}` ? `<a class="btn ghost" href="#clip/${clip.id}">\u25B6 Video: ${esc(clip.title || 'open')}</a>` : ''}
       ${!isNew && (!clip || (locked && !ex._ownVideo)) ? `<button class="btn secondary block" type="button" id="ex-add-video">+ Add ${clip ? 'your own' : 'a'} video to this exercise</button>` : ''}
-      ${locked ? '' : `<button class="btn block" type="submit">${isNew ? 'Add exercise' : 'Save'}</button>`}
+      ${locked ? '' : `<button class="btn block" type="submit">${isNew ? (clip ? 'Save exercise clip' : 'Add exercise') : 'Save'}</button>`}
       ${!isNew ? `<a class="btn secondary block" href="#log/${ex.id}">Log a set \u00b7 history</a>` : ''}
-      ${!isNew && !opts.inWorkout ? '<button class="btn secondary block" type="button" id="ex-to-workout">Add to a workout</button>' : ''}
+      ${!isNew && !opts.inWorkout ? '<button class="btn secondary block" type="button" id="ex-to-workout">Add to a routine</button>' : ''}
       ${isNew || locked ? '' : '<button class="btn danger block" type="button" id="del-ex">Delete exercise</button>'}
     </form>`, sh => {
     const favB = sh.querySelector('#ex-fav');
@@ -2727,8 +2880,8 @@ function renderWorkout(id) {
     ${workoutPaths(id).length ? `<button class="btn secondary block" id="w-offline" style="margin-top:8px">\u2B07 Download for offline</button>` : ''}
     <h2>Days</h2>
     <div class="chips day-chips">${DAYS.map((d, i) => `<button class="chip ${days.has(i) ? 'active' : ''}" data-day="${i}">${d.slice(0, 3)}</button>`).join('')}</div>
-    <div class="ex-head"><h2>Exercises</h2>${editable ? '<button class="btn secondary" id="add-items-top">+ Add</button>' : ''}</div>
-    ${editable && items.length ? '<p class="small muted" style="margin:-4px 0 8px">Tap an exercise to change its sets, reps or rest. Use the arrows to reorder, or the bin to remove it.</p>' : ''}
+    <div class="ex-head"><h2>In this routine</h2>${editable ? '<button class="btn secondary" id="add-items-top">+ Add</button>' : ''}</div>
+    ${editable && items.length ? '<p class="small muted" style="margin:-4px 0 8px">Mix full videos, built-in exercises and your exercise clips. Tap one to change its sets, reps or rest; use the arrows to reorder, or the bin to remove it.</p>' : ''}
     <div class="list">
       ${items.map((it, idx) => {
         const ex = byId(S.exercises, it.exercise_id) || { name: '(deleted)' };
@@ -2738,7 +2891,7 @@ function renderWorkout(id) {
           <div class="mini">${t ? `<img src="${esc(t)}" alt="">` : ''}</div>
           <button class="grow" data-item="${it.id}" style="all:unset;cursor:pointer;flex:1;min-width:0">
             <div class="title">${esc(ex.name)}</div>
-            <div class="sub">${esc(exDose({ ...it, ...(it.reps == null && !it.seconds ? { reps: ex.reps, seconds: ex.seconds } : {}), each_side: ex.each_side }) || (exWorkSecs(ex) ? `${fmtLen(exWorkSecs(ex))} video` : 'Set reps or time'))}${isFollowAlong(ex) ? ' · follow-along' : ''} · rest ${it.rest_seconds}s</div>
+            <div class="sub">${ex.id ? srcTag(srcOf(ex), true) + ' ' : ''}${esc(exDose({ ...it, ...(it.reps == null && !it.seconds ? { reps: ex.reps, seconds: ex.seconds } : {}), each_side: ex.each_side }) || (exWorkSecs(ex) ? fmtLen(exWorkSecs(ex)) : 'Set reps or time'))} · rest ${it.rest_seconds}s</div>
           </button>
           <div class="reorder" ${editable ? '' : 'hidden'}>
             <button class="icon-btn" data-move="${it.id}:-1" ${idx === 0 ? 'disabled' : ''} aria-label="Move up">${ICON.up}</button>
@@ -2857,7 +3010,7 @@ function itemSheet(it) {
         <label class="field">Reps<input class="input" name="reps" type="number" inputmode="numeric" min="0" value="${esc(it.reps ?? '')}"></label>
       </div>
       ${timeFieldHTML('or time (min : sec)', it.seconds)}
-      <p class="small muted" style="margin:-6px 0 0">For a follow-along video, set the time to the video's length, e.g. 20 : 00.</p>
+      <p class="small muted" style="margin:-6px 0 0">For a full video, set the time to the video's length, e.g. 20 : 00.</p>
       <label class="field">Rest after each set (seconds)<input class="input" name="rest" type="number" inputmode="numeric" min="0" value="${it.rest_seconds}"></label>
       <button class="btn block" type="submit">Save</button>
       <button class="btn danger block" type="button" id="rm">Remove from workout</button>
@@ -2969,7 +3122,7 @@ function builderSteps(n) {
 // to add to an existing one.
 const pickTitle = () => { const w = S.pickTarget && byId(S.workouts, S.pickTarget); return w ? `Add to ${w.name}` : 'Pick exercises'; };
 function startPick(day, target = null) {
-  const go = () => { S.picking = new Set(); S.pickDay = day; S.pickTarget = target; route(); };
+  const go = () => { S.picking = new Set(); S.pickDay = day; S.pickTarget = target; S.exSrc = 'builtin'; route(); };
   if (location.hash === '#exercises') go();
   else { location.hash = '#exercises'; setTimeout(go, 0); }
 }
